@@ -1,0 +1,10 @@
+# Pliki generowane podczas budowania aplikacji
+/build/
+/dist/
+*.spec
+*_version_info.txt
+
+# Pliki pomocnicze Jupytera
+.ipynb_checkpoints/
+__pycache__/
+stare/

@@ -44,13 +44,13 @@ values["Microsoft"] = INITIAL_USD * data["Microsoft"] / data["Microsoft"].iloc[0
 
 # Polish-listed ETF: convert the USD investment to PLN at purchase,
 # then value it back in USD using each month's USD/PLN rate.
-etf_bcash = load_monthly_close("etfbcash_pl_m.csv", "ETF B-Cash (PLN, bez wypłat)")
-etf_data = pd.concat([etf_bcash, fx["USD"].rename("USD/PLN")], axis=1).dropna()
+etf_btsp = load_monthly_close("etfbtbsp_pl_m.csv", "ETF B-TBSP (PLN, bez wypłat)")
+etf_data = pd.concat([etf_btsp, fx["USD"].rename("USD/PLN")], axis=1).dropna()
 etf_data = etf_data.loc[etf_data.index <= data.index[-1]]
 if not etf_data.empty:
-    values["ETF B-Cash (PLN, bez wypłat)"] = (
+    values["ETF B-TBSP (PLN, bez wypłat)"] = (
         INITIAL_USD
-        * (etf_data["ETF B-Cash (PLN, bez wypłat)"] / etf_data["ETF B-Cash (PLN, bez wypłat)"].iloc[0])
+        * (etf_data["ETF B-TBSP (PLN, bez wypłat)"] / etf_data["ETF B-TBSP (PLN, bez wypłat)"].iloc[0])
         * (etf_data["USD/PLN"].iloc[0] / etf_data["USD/PLN"])
     )
 

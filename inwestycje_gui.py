@@ -13,18 +13,21 @@ APP_DIR = Path(__file__).resolve().parent
 RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", APP_DIR))
 SUMMARY_FILE = RESOURCE_DIR / "podsumowanie_inwestycji_1000_usd.csv"
 CHART_FILE = RESOURCE_DIR / "wartosc_inwestycji_1000_usd.png"
+VERSION_FILE = RESOURCE_DIR / "VERSION"
+APP_VERSION = VERSION_FILE.read_text(encoding="utf-8").strip() if VERSION_FILE.exists() else "0.1"
 
 
 class InvestmentApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title("Porównanie inwestycji — 1000 USD")
+        self.title(f"WinInwest {APP_VERSION} — Inwestycje - Stopa zwrotu")
         self.geometry("1500x850")
         self.minsize(950, 600)
         self.configure(bg="#f3f5f8")
 
         self._source_image = Image.open(CHART_FILE)
         self._photo = None
+        self._sort_reverse: dict[str, bool] = {}
         self._build_ui()
         self._load_table()
 
@@ -76,7 +79,11 @@ class InvestmentApp(tk.Tk):
             "return": 105,
         }
         for column in columns:
-            self.table.heading(column, text=headings[column])
+            self.table.heading(
+                column,
+                text=headings[column],
+                command=lambda selected=column: self._sort_column(selected),
+            )
             self.table.column(column, width=widths[column], minwidth=72, anchor="w" if column == "instrument" else "e")
 
         y_scroll = ttk.Scrollbar(table_frame, orient=tk.VERTICAL, command=self.table.yview)
@@ -94,7 +101,7 @@ class InvestmentApp(tk.Tk):
 
         note = ttk.Label(
             self,
-            text="* Korekta inflacyjna jest szacunkowa (na podstawie rocznych wskaźników CPI). IEF i ETF B-Cash nie uwzględniają wypłat.",
+            text="* Korekta inflacyjna jest szacunkowa (na podstawie rocznych wskaźników CPI). IEF i ETF B-TBSP nie uwzględniają wypłat.",
             wraplength=1450,
         )
         note.pack(anchor="w", padx=18, pady=(0, 12))
@@ -119,6 +126,21 @@ class InvestmentApp(tk.Tk):
     @staticmethod
     def _money(value: str) -> str:
         return f"{float(value):,.2f}"
+
+    def _sort_column(self, column: str) -> None:
+        reverse = self._sort_reverse.get(column, False)
+
+        def sort_key(item_id: str):
+            value = self.table.set(item_id, column).strip()
+            if column in {"pln_start", "usd_end", "pln_end", "real_usd", "return"}:
+                return float(value.replace(",", "").replace("%", "").replace("+", ""))
+            return value.casefold()
+
+        items = list(self.table.get_children(""))
+        items.sort(key=sort_key, reverse=reverse)
+        for index, item_id in enumerate(items):
+            self.table.move(item_id, "", index)
+        self._sort_reverse[column] = not reverse
 
     def _resize_chart(self, event: tk.Event) -> None:
         if event.width < 10 or event.height < 10:
