@@ -3,8 +3,10 @@ from __future__ import annotations
 import csv
 import sys
 import tkinter as tk
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 import pandas as pd
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
@@ -21,8 +23,8 @@ STOCK_FILES = {
     "11 bit studios": ("11b_m.csv", "PLN"),
     "Oracle": ("orcl_us_m.csv", "USD"),
     "Microsoft": ("msft_us_m.csv", "USD"),
-    "ETF B-TBSP (bez wypłat)": ("etfbtbsp_pl_m.csv", "PLN"),
-    "IEF (bez wypłat)": ("ief_us_m1.csv", "USD"),
+    "PLN Obligacje(ETF B-TBSP*)": ("etfbtbsp_pl_m.csv", "PLN"),
+    "USD Obligacje(IEF*)": ("ief_us_m1.csv", "USD"),
     "Alphabet (GOOGL)": ("googl_us_m.csv", "USD"),
     "Meta": ("meta_us_m.csv", "USD"),
     "NVIDIA": ("nvda_us_m.csv", "USD"),
@@ -49,10 +51,18 @@ def load_monthly_csv(filename: str, columns: list[str]) -> pd.DataFrame:
     return frame.groupby(level=0).last().dropna(how="all")
 
 
+def excel_column_name(number: int) -> str:
+    result = ""
+    while number:
+        number, remainder = divmod(number - 1, 26)
+        result = chr(65 + remainder) + result
+    return result
+
+
 class InvestmentApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
-        self.title(f"WinInwest {APP_VERSION} — Inwestycje - Stopa zwrotu")
+        self.title(f"Analizator inwestycyjny {APP_VERSION}")
         self.geometry("1550x920")
         self.minsize(1050, 700)
         self.configure(bg="#f3f5f8")
@@ -71,9 +81,10 @@ class InvestmentApp(tk.Tk):
         self.default_end = self.fx.index.max()
         self.value_series: dict[str, pd.Series] = {}
         self.asset_vars: dict[str, bool] = {}
-        self.asset_options = list(STOCK_FILES) + ["EUR (waluta)", "Gotówka USD"]
+        self.asset_options = list(STOCK_FILES) + ["EUR (waluta)", "Gotówka USD", "Gotówka PLN"]
         self.comparison_assets = list(self.asset_options)
         self._sort_reverse: dict[str, bool] = {}
+        self._active_cell: tuple[str, str] | None = None
         self._build_menu()
         self._build_ui()
         self._update_analysis(show_errors=False)
@@ -81,6 +92,11 @@ class InvestmentApp(tk.Tk):
     def _build_menu(self) -> None:
         menu_bar = tk.Menu(self)
         file_menu = tk.Menu(menu_bar, tearoff=False)
+        export_menu = tk.Menu(file_menu, tearoff=False)
+        export_menu.add_command(label="Tabela do Excela (.xlsx)", command=self._export_table_excel)
+        export_menu.add_command(label="Wykres do JPG", command=self._export_chart_jpg)
+        file_menu.add_cascade(label="Eksportuj", menu=export_menu)
+        file_menu.add_separator()
         file_menu.add_command(label="Zakończ", command=self.destroy, accelerator="Alt+F4")
         menu_bar.add_cascade(label="Plik", menu=file_menu)
         self.config(menu=menu_bar)
@@ -170,6 +186,7 @@ class InvestmentApp(tk.Tk):
             "real_usd": "USD realnie*",
             "return": "Zwrot",
         }
+        self.table_headers = headers
         widths = {"plot": 58, "asset": 175, "start": 78, "start_pln": 105, "end_date": 78, "end_usd": 115, "end_pln": 115, "real_usd": 115, "return": 100}
         for column in self.columns:
             self.table.heading(
@@ -179,6 +196,14 @@ class InvestmentApp(tk.Tk):
             )
             self.table.column(column, width=widths[column], minwidth=45 if column == "plot" else 70, anchor="center" if column == "plot" else ("w" if column == "asset" else "e"))
         self.table.bind("<Button-1>", self._on_table_click)
+        self.table.bind("<Button-3>", self._show_table_context_menu)
+        self.table.bind("<Control-c>", self._copy_cell_shortcut)
+        self.table.bind("<Control-C>", self._copy_cell_shortcut)
+        self.table.bind("<Control-Shift-c>", self._copy_row_shortcut)
+        self.table.bind("<Control-Shift-C>", self._copy_row_shortcut)
+        self.copy_menu = tk.Menu(self, tearoff=False)
+        self.copy_menu.add_command(label="Kopiuj komórkę", command=self._copy_active_cell)
+        self.copy_menu.add_command(label="Kopiuj cały wiersz", command=self._copy_active_row)
         y_scroll = ttk.Scrollbar(table_frame, orient=tk.VERTICAL, command=self.table.yview)
         x_scroll = ttk.Scrollbar(table_frame, orient=tk.HORIZONTAL, command=self.table.xview)
         self.table.configure(yscrollcommand=y_scroll.set, xscrollcommand=x_scroll.set)
@@ -199,7 +224,7 @@ class InvestmentApp(tk.Tk):
         )
         ttk.Label(
             self,
-            text="* Korekta inflacyjna jest szacunkowa (CPI z pliku to roczne wskaźniki). IEF i ETF B-TBSP nie uwzględniają wypłat.",
+            text="* przy nazwie instrumentu oznacza brak uwzględnienia wypłat. Korekta inflacyjna jest szacunkowa (CPI z pliku to roczne wskaźniki).",
             wraplength=1500,
         ).pack(anchor="w", padx=16, pady=(0, 8))
 
@@ -268,6 +293,13 @@ class InvestmentApp(tk.Tk):
                 return pd.Series(dtype=float, name=name)
             initial_usd = amount if currency == "USD" else amount / float(period_fx["USD"].iloc[0])
             return pd.Series(initial_usd, index=period_fx.index, name=name)
+
+        if name == "Gotówka PLN":
+            period_fx = period_fx.dropna(subset=["USD"])
+            if period_fx.empty:
+                return pd.Series(dtype=float, name=name)
+            initial_pln = amount * float(period_fx["USD"].iloc[0]) if currency == "USD" else amount
+            return (initial_pln / period_fx["USD"]).rename(name)
 
         if name == "EUR (waluta)":
             period_fx = period_fx.dropna(subset=["EUR", "USD"])
@@ -411,14 +443,210 @@ class InvestmentApp(tk.Tk):
 
     def _on_table_click(self, event: tk.Event):
         row_id = self.table.identify_row(event.y)
-        column = self.table.identify_column(event.x)
-        if row_id and column == "#1":
+        column_id = self.table.identify_column(event.x)
+        if row_id and column_id.startswith("#"):
+            column_index = int(column_id[1:]) - 1
+            if 0 <= column_index < len(self.columns):
+                self._active_cell = (row_id, self.columns[column_index])
+        if row_id and column_id == "#1":
             name = self.table.set(row_id, "asset")
             self.asset_vars[name] = not self.asset_vars.get(name, True)
             self.table.set(row_id, "plot", "☑" if self.asset_vars[name] else "☐")
             self._draw_plot()
             return "break"
         return None
+
+    def _export_table_excel(self) -> None:
+        output = filedialog.asksaveasfilename(
+            parent=self,
+            title="Eksportuj tabelę do Excela",
+            defaultextension=".xlsx",
+            initialfile="porownanie_inwestycji.xlsx",
+            filetypes=[("Excel Workbook", "*.xlsx")],
+        )
+        if not output:
+            return
+
+        export_columns = [column for column in self.columns if column != "plot"]
+        numeric_styles = {
+            "start_pln": 1,
+            "end_usd": 1,
+            "end_pln": 1,
+            "real_usd": 1,
+            "return": 2,
+        }
+        main_ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        office_rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        package_rel_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+        content_ns = "http://schemas.openxmlformats.org/package/2006/content-types"
+        ET.register_namespace("", main_ns)
+        ET.register_namespace("r", office_rel_ns)
+
+        def tag(namespace: str, name: str) -> str:
+            return f"{{{namespace}}}{name}"
+
+        content_types = ET.Element(tag(content_ns, "Types"))
+        ET.SubElement(content_types, tag(content_ns, "Default"), {"Extension": "rels", "ContentType": "application/vnd.openxmlformats-package.relationships+xml"})
+        ET.SubElement(content_types, tag(content_ns, "Default"), {"Extension": "xml", "ContentType": "application/xml"})
+        ET.SubElement(content_types, tag(content_ns, "Override"), {"PartName": "/xl/workbook.xml", "ContentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"})
+        ET.SubElement(content_types, tag(content_ns, "Override"), {"PartName": "/xl/worksheets/sheet1.xml", "ContentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"})
+        ET.SubElement(content_types, tag(content_ns, "Override"), {"PartName": "/xl/styles.xml", "ContentType": "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"})
+
+        root_rels = ET.Element(tag(package_rel_ns, "Relationships"))
+        ET.SubElement(root_rels, tag(package_rel_ns, "Relationship"), {
+            "Id": "rId1",
+            "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
+            "Target": "xl/workbook.xml",
+        })
+
+        workbook = ET.Element(tag(main_ns, "workbook"))
+        sheets = ET.SubElement(workbook, tag(main_ns, "sheets"))
+        ET.SubElement(sheets, tag(main_ns, "sheet"), {"name": "Porównanie", "sheetId": "1", tag(office_rel_ns, "id"): "rId1"})
+        workbook_rels = ET.Element(tag(package_rel_ns, "Relationships"))
+        ET.SubElement(workbook_rels, tag(package_rel_ns, "Relationship"), {
+            "Id": "rId1",
+            "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet",
+            "Target": "worksheets/sheet1.xml",
+        })
+        ET.SubElement(workbook_rels, tag(package_rel_ns, "Relationship"), {
+            "Id": "rId2",
+            "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles",
+            "Target": "styles.xml",
+        })
+
+        styles = ET.Element(tag(main_ns, "styleSheet"))
+        num_fmts = ET.SubElement(styles, tag(main_ns, "numFmts"), {"count": "2"})
+        ET.SubElement(num_fmts, tag(main_ns, "numFmt"), {"numFmtId": "164", "formatCode": "#,##0.00"})
+        ET.SubElement(num_fmts, tag(main_ns, "numFmt"), {"numFmtId": "165", "formatCode": "+#,##0.00%;-#,##0.00%"})
+        fonts = ET.SubElement(styles, tag(main_ns, "fonts"), {"count": "2"})
+        ET.SubElement(ET.SubElement(fonts, tag(main_ns, "font")), tag(main_ns, "sz"), {"val": "11"})
+        ET.SubElement(fonts[0], tag(main_ns, "name"), {"val": "Calibri"})
+        bold_font = ET.SubElement(fonts, tag(main_ns, "font"))
+        ET.SubElement(bold_font, tag(main_ns, "b"))
+        ET.SubElement(bold_font, tag(main_ns, "sz"), {"val": "11"})
+        ET.SubElement(bold_font, tag(main_ns, "name"), {"val": "Calibri"})
+        fills = ET.SubElement(styles, tag(main_ns, "fills"), {"count": "2"})
+        ET.SubElement(ET.SubElement(fills, tag(main_ns, "fill")), tag(main_ns, "patternFill"), {"patternType": "none"})
+        ET.SubElement(ET.SubElement(fills, tag(main_ns, "fill")), tag(main_ns, "patternFill"), {"patternType": "gray125"})
+        borders = ET.SubElement(styles, tag(main_ns, "borders"), {"count": "1"})
+        ET.SubElement(borders, tag(main_ns, "border"))
+        cell_style_xfs = ET.SubElement(styles, tag(main_ns, "cellStyleXfs"), {"count": "1"})
+        ET.SubElement(cell_style_xfs, tag(main_ns, "xf"), {"numFmtId": "0", "fontId": "0", "fillId": "0", "borderId": "0"})
+        cell_xfs = ET.SubElement(styles, tag(main_ns, "cellXfs"), {"count": "4"})
+        for num_fmt_id, font_id in (("0", "0"), ("164", "0"), ("165", "0"), ("0", "1")):
+            ET.SubElement(cell_xfs, tag(main_ns, "xf"), {
+                "numFmtId": num_fmt_id,
+                "fontId": font_id,
+                "fillId": "0",
+                "borderId": "0",
+                "xfId": "0",
+                "applyNumberFormat": "1" if num_fmt_id != "0" else "0",
+            })
+        cell_styles = ET.SubElement(styles, tag(main_ns, "cellStyles"), {"count": "1"})
+        ET.SubElement(cell_styles, tag(main_ns, "cellStyle"), {"name": "Normal", "xfId": "0", "builtinId": "0"})
+
+        worksheet = ET.Element(tag(main_ns, "worksheet"))
+        sheet_data = ET.SubElement(worksheet, tag(main_ns, "sheetData"))
+        export_rows = [
+            [self.table_headers[column] for column in export_columns],
+            *[
+                [self.table.set(item_id, column) for column in export_columns]
+                for item_id in self.table.get_children("")
+            ],
+        ]
+        for row_number, values in enumerate(export_rows, start=1):
+            row_element = ET.SubElement(sheet_data, tag(main_ns, "row"), {"r": str(row_number)})
+            for column_number, (column, value) in enumerate(zip(export_columns, values), start=1):
+                cell_ref = f"{excel_column_name(column_number)}{row_number}"
+                if row_number == 1:
+                    cell = ET.SubElement(row_element, tag(main_ns, "c"), {"r": cell_ref, "t": "inlineStr", "s": "3"})
+                    inline = ET.SubElement(cell, tag(main_ns, "is"))
+                    ET.SubElement(inline, tag(main_ns, "t")).text = value
+                elif column in numeric_styles:
+                    cell = ET.SubElement(row_element, tag(main_ns, "c"), {"r": cell_ref, "s": str(numeric_styles[column])})
+                    clean_value = value.strip().replace(",", "").replace("%", "").replace("+", "")
+                    if clean_value and clean_value != "—":
+                        number = float(clean_value)
+                        if column == "return":
+                            number /= 100
+                        ET.SubElement(cell, tag(main_ns, "v")).text = repr(number)
+                else:
+                    cell = ET.SubElement(row_element, tag(main_ns, "c"), {"r": cell_ref, "t": "inlineStr"})
+                    inline = ET.SubElement(cell, tag(main_ns, "is"))
+                    ET.SubElement(inline, tag(main_ns, "t")).text = value
+
+        try:
+            with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as workbook_file:
+                workbook_file.writestr("[Content_Types].xml", ET.tostring(content_types, encoding="utf-8", xml_declaration=True))
+                workbook_file.writestr("_rels/.rels", ET.tostring(root_rels, encoding="utf-8", xml_declaration=True))
+                workbook_file.writestr("xl/workbook.xml", ET.tostring(workbook, encoding="utf-8", xml_declaration=True))
+                workbook_file.writestr("xl/_rels/workbook.xml.rels", ET.tostring(workbook_rels, encoding="utf-8", xml_declaration=True))
+                workbook_file.writestr("xl/styles.xml", ET.tostring(styles, encoding="utf-8", xml_declaration=True))
+                workbook_file.writestr("xl/worksheets/sheet1.xml", ET.tostring(worksheet, encoding="utf-8", xml_declaration=True))
+        except Exception as error:
+            messagebox.showerror("Błąd eksportu", f"Nie udało się zapisać pliku Excel:\n{error}", parent=self)
+            return
+        messagebox.showinfo("Eksport zakończony", f"Zapisano tabelę do pliku:\n{output}", parent=self)
+
+    def _export_chart_jpg(self) -> None:
+        output = filedialog.asksaveasfilename(
+            parent=self,
+            title="Eksportuj wykres do JPG",
+            defaultextension=".jpg",
+            initialfile="wykres_inwestycji.jpg",
+            filetypes=[("JPEG image", "*.jpg *.jpeg")],
+        )
+        if not output:
+            return
+        try:
+            self.figure.savefig(output, format="jpg", dpi=300, bbox_inches="tight", facecolor="white")
+        except Exception as error:
+            messagebox.showerror("Błąd eksportu", f"Nie udało się zapisać wykresu:\n{error}", parent=self)
+            return
+        messagebox.showinfo("Eksport zakończony", f"Zapisano wykres do pliku:\n{output}", parent=self)
+
+    def _show_table_context_menu(self, event: tk.Event):
+        row_id = self.table.identify_row(event.y)
+        column_id = self.table.identify_column(event.x)
+        if not row_id or not column_id.startswith("#"):
+            return
+        column_index = int(column_id[1:]) - 1
+        if not 0 <= column_index < len(self.columns):
+            return
+        self._active_cell = (row_id, self.columns[column_index])
+        self.table.selection_set(row_id)
+        self.table.focus(row_id)
+        self.copy_menu.tk_popup(event.x_root, event.y_root)
+
+    def _copy_to_clipboard(self, text: str, message: str) -> None:
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.update_idletasks()
+        self.status_var.set(message)
+
+    def _copy_active_cell(self) -> None:
+        if not self._active_cell:
+            return
+        row_id, column = self._active_cell
+        value = self.table.set(row_id, column)
+        if column == "plot":
+            return
+        self._copy_to_clipboard(value, f"Skopiowano komórkę: {value}")
+
+    def _copy_active_row(self) -> None:
+        if not self._active_cell:
+            return
+        row_id, _column = self._active_cell
+        values = [self.table.set(row_id, column) for column in self.columns if column != "plot"]
+        self._copy_to_clipboard("\t".join(values), "Skopiowano cały wiersz do schowka.")
+
+    def _copy_cell_shortcut(self, _event: tk.Event):
+        self._copy_active_cell()
+        return "break"
+
+    def _copy_row_shortcut(self, _event: tk.Event):
+        self._copy_active_row()
+        return "break"
 
     def _sort_column(self, column: str) -> None:
         reverse = self._sort_reverse.get(column, False)

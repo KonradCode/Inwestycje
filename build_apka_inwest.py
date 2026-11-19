@@ -7,7 +7,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 VERSION_FILE = ROOT / "VERSION"
-VERSION_INFO_FILE = ROOT / "WinInwest_version_info.txt"
+APP_NAME = "AnalizatorInwestycyjny"
+APP_DISPLAY_NAME = "Analizator inwestycyjny"
+VERSION_INFO_FILE = ROOT / f"{APP_NAME}_version_info.txt"
 
 
 def increment_version(version: str) -> str:
@@ -31,11 +33,11 @@ def make_version_info(version: str) -> str:
     StringFileInfo([
       StringTable("040904B0", [
         StringStruct("CompanyName", ""),
-        StringStruct("FileDescription", "Inwestycje - Stopa zwrotu"),
+        StringStruct("FileDescription", "{APP_DISPLAY_NAME}"),
         StringStruct("FileVersion", "{version}"),
-        StringStruct("InternalName", "WinInwest"),
-        StringStruct("OriginalFilename", "WinInwest.exe"),
-        StringStruct("ProductName", "WinInwest"),
+        StringStruct("InternalName", "{APP_NAME}"),
+        StringStruct("OriginalFilename", "{APP_NAME}.exe"),
+        StringStruct("ProductName", "{APP_DISPLAY_NAME}"),
         StringStruct("ProductVersion", "{version}")
       ])
     ]),
@@ -65,27 +67,44 @@ def main() -> None:
         "tsm_us_m.csv",
         "VERSION",
     ]
-    command = [
-        sys.executable,
-        "-m",
-        "PyInstaller",
-        "--noconfirm",
-        "--clean",
-        "--onefile",
-        "--windowed",
-        "--name",
-        "WinInwest",
-        "--version-file",
-        str(VERSION_INFO_FILE),
-    ]
-    for filename in data_files:
-        command.extend(["--add-data", f"{ROOT / filename};."])
-    command.append(str(ROOT / "apka_inwest_gui.py"))
-    subprocess.run(command, cwd=ROOT, check=True)
+    # To build both variants again, switch to:
+    # build_modes = ("--onefile", "--onedir")
+    build_modes = ("--onefile",)
+    for build_mode in build_modes:
+        mode_name = build_mode.removeprefix("--")
+        mode_dir = ROOT / "build" / mode_name
+        work_dir = mode_dir / "work"
+        spec_dir = mode_dir / "spec"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        spec_dir.mkdir(parents=True, exist_ok=True)
+
+        command = [
+            sys.executable,
+            "-m",
+            "PyInstaller",
+            "--noconfirm",
+            "--clean",
+            build_mode,
+            "--windowed",
+            "--name",
+            APP_NAME,
+            "--version-file",
+            str(VERSION_INFO_FILE),
+            "--distpath",
+            str(ROOT / "dist"),
+            "--workpath",
+            str(work_dir),
+            "--specpath",
+            str(spec_dir),
+        ]
+        for filename in data_files:
+            command.extend(["--add-data", f"{ROOT / filename};."])
+        command.append(str(ROOT / "apka_inwest_gui.py"))
+        subprocess.run(command, cwd=ROOT, check=True)
 
     next_version = increment_version(version)
     VERSION_FILE.write_text(f"{next_version}\n", encoding="utf-8")
-    print(f"Zbudowano dist/WinInwest.exe w wersji {version}.")
+    print(f"Zbudowano dist/{APP_NAME}.exe w wersji {version}.")
     print(f"Następna kompilacja otrzyma wersję {next_version}.")
 
 
