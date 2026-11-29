@@ -65,7 +65,6 @@ def main() -> None:
         "amzn_us_m.csv",
         "aapl_us_m.csv",
         "tsm_us_m.csv",
-        "VERSION",
     ]
     # To build both variants again, switch to:
     # build_modes = ("--onefile", "--onedir")
@@ -98,7 +97,11 @@ def main() -> None:
             str(spec_dir),
         ]
         for filename in data_files:
-            command.extend(["--add-data", f"{ROOT / filename};."])
+            data_path = ROOT / "Dane" / filename
+            if not data_path.is_file():
+                raise FileNotFoundError(f"Brak pliku danych aplikacji: {data_path}")
+            command.extend(["--add-data", f"{data_path};dane"])
+        command.extend(["--add-data", f"{VERSION_FILE};dane"])
         command.append(str(ROOT / "apka_inwest_gui.py"))
         subprocess.run(command, cwd=ROOT, check=True)
 

@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from build_apka_inwest import (
+    APP_NAME,
+    ROOT,
+    VERSION_FILE,
+    VERSION_INFO_FILE,
+    increment_version,
+    make_version_info,
+)
+
+ISS_FILE = ROOT / "installer.iss"
+STAGING_ROOT = ROOT / "build" / "installer" / "staging"
+PAYLOAD_DIR = STAGING_ROOT / APP_NAME
+DATA_DIR = ROOT / "Dane"
+DATA_FILES = [
+    "fx_m.csv",
+    "cpiyus_m_m.csv",
+    "11b_m.csv",
+    "orcl_us_m.csv",
+    "msft_us_m.csv",
+    "etfbtbsp_pl_m.csv",
+    "ief_us_m1.csv",
+    "googl_us_m.csv",
+    "meta_us_m.csv",
+    "nvda_us_m.csv",
+    "avgo_us_m.csv",
+    "amzn_us_m.csv",
+    "aapl_us_m.csv",
+    "tsm_us_m.csv",
+]
+
+
+def find_inno_compiler() -> Path | None:
+    executable = shutil.which("ISCC.exe") or shutil.which("ISCC")
+    if executable:
+        return Path(executable)
+
+    program_files = [os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")]
+    candidates = [
+        Path(folder) / "Inno Setup 6" / "ISCC.exe"
+        for folder in program_files
+        if folder
+    ]
+    return next((path for path in candidates if path.is_file()), None)
+
+
+def main() -> None:
+    version = VERSION_FILE.read_text(encoding="utf-8").strip()
+    VERSION_INFO_FILE.write_text(make_version_info(version), encoding="utf-8")
+
+    command = [
+        sys.executable,
+        "-m",
+        "PyInstaller",
+        "--noconfirm",
+        "--clean",
+        "--onedir",
+        "--contents-directory",
+        "dlls",
+        "--windowed",
+        "--name",
+        APP_NAME,
+        "--version-file",
+        str(VERSION_INFO_FILE),
+        "--distpath",
+        str(STAGING_ROOT),
+        "--workpath",
+        str(ROOT / "build" / "installer" / "work"),
+        "--specpath",
+        str(ROOT / "build" / "installer" / "spec"),
+        str(ROOT / "apka_inwest_gui.py"),
+    ]
+    subprocess.run(command, cwd=ROOT, check=True)
+
+    packaged_data = PAYLOAD_DIR / "dane"
+    packaged_data.mkdir(parents=True, exist_ok=True)
+    for filename in DATA_FILES:
+        source = DATA_DIR / filename
+        if not source.is_file():
+            raise FileNotFoundError(f"Brak pliku danych aplikacji: {source}")
+        shutil.copy2(source, packaged_data / filename)
+    shutil.copy2(VERSION_FILE, packaged_data / "VERSION")
+
+    compiler = find_inno_compiler()
+    if compiler is None:
+        print(f"Przygotowano pliki instalacyjne w {PAYLOAD_DIR}.")
+        print("Nie znaleziono Inno Setup (ISCC.exe); instalator nie został skompilowany.")
+        print("Zainstaluj Inno Setup 6 i uruchom ten skrypt ponownie, aby utworzyć setup.exe.")
+        return
+
+    (ROOT / "dist" / "installer").mkdir(parents=True, exist_ok=True)
+    environment = os.environ.copy()
+    environment["ANALIZATOR_APP_VERSION"] = version
+    subprocess.run([str(compiler), str(ISS_FILE)], cwd=ROOT, env=environment, check=True)
+
+    next_version = increment_version(version)
+    VERSION_FILE.write_text(f"{next_version}\n", encoding="utf-8")
+    print(f"Zbudowano instalator w wersji {version}.")
+    print(f"Następna kompilacja otrzyma wersję {next_version}.")
+
+
+if __name__ == "__main__":
+    main()

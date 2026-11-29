@@ -14,8 +14,24 @@ from matplotlib.figure import Figure
 from matplotlib.ticker import StrMethodFormatter
 
 APP_DIR = Path(__file__).resolve().parent
-RESOURCE_DIR = Path(getattr(sys, "_MEIPASS", APP_DIR))
-VERSION_FILE = RESOURCE_DIR / "VERSION"
+BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", APP_DIR))
+EXECUTABLE_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else APP_DIR
+RESOURCE_CANDIDATES = (
+    EXECUTABLE_DIR / "dane",
+    EXECUTABLE_DIR / "Dane",
+    BUNDLE_DIR / "dane",
+    BUNDLE_DIR / "Dane",
+    APP_DIR / "Dane",
+    APP_DIR / "dane",
+    BUNDLE_DIR,
+    APP_DIR,
+)
+RESOURCE_DIR = next(
+    (directory for directory in RESOURCE_CANDIDATES if (directory / "fx_m.csv").is_file()),
+    APP_DIR,
+)
+VERSION_CANDIDATES = (RESOURCE_DIR / "VERSION", BUNDLE_DIR / "VERSION", APP_DIR / "VERSION")
+VERSION_FILE = next((path for path in VERSION_CANDIDATES if path.is_file()), VERSION_CANDIDATES[0])
 APP_VERSION = VERSION_FILE.read_text(encoding="utf-8").strip() if VERSION_FILE.exists() else "0.1"
 INITIAL_USD = 1000.0
 
