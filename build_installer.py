@@ -48,6 +48,9 @@ def find_inno_compiler() -> Path | None:
         for folder in program_files
         if folder
     ]
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        candidates.append(Path(local_app_data) / "Programs" / "Inno Setup 6" / "ISCC.exe")
     return next((path for path in candidates if path.is_file()), None)
 
 
