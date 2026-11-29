@@ -1,8 +1,17 @@
 from __future__ import annotations
 
 import csv
+import hashlib
+import json
+import os
+import queue
+import shutil
 import sys
+import tempfile
+import threading
 import tkinter as tk
+import urllib.error
+import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -30,25 +39,88 @@ RESOURCE_DIR = next(
     (directory for directory in RESOURCE_CANDIDATES if (directory / "fx_m.csv").is_file()),
     APP_DIR,
 )
+APP_NAME = "AnalizatorInwestycyjny"
+LOCAL_DATA_DIR = Path(
+    os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")
+) / APP_NAME / "dane"
+REMOTE_RAW_BASE = "https://raw.githubusercontent.com/KonradCode/Data/main/Inwestycje"
+REMOTE_MANIFEST_URL = f"{REMOTE_RAW_BASE}/instrumenty.json"
+REMOTE_PROBE_URL = f"{REMOTE_RAW_BASE}/fx_m.csv"
 VERSION_CANDIDATES = (RESOURCE_DIR / "VERSION", BUNDLE_DIR / "VERSION", APP_DIR / "VERSION")
 VERSION_FILE = next((path for path in VERSION_CANDIDATES if path.is_file()), VERSION_CANDIDATES[0])
 APP_VERSION = VERSION_FILE.read_text(encoding="utf-8").strip() if VERSION_FILE.exists() else "0.1"
 INITIAL_USD = 1000.0
 
-STOCK_FILES = {
-    "11 bit studios": ("11b_m.csv", "PLN"),
-    "Oracle": ("orcl_us_m.csv", "USD"),
-    "Microsoft": ("msft_us_m.csv", "USD"),
-    "PLN Obligacje(ETF B-TBSP*)": ("etfbtbsp_pl_m.csv", "PLN"),
-    "USD Obligacje(IEF*)": ("ief_us_m1.csv", "USD"),
-    "Alphabet (GOOGL)": ("googl_us_m.csv", "USD"),
-    "Meta": ("meta_us_m.csv", "USD"),
-    "NVIDIA": ("nvda_us_m.csv", "USD"),
-    "Broadcom": ("avgo_us_m.csv", "USD"),
-    "Amazon": ("amzn_us_m.csv", "USD"),
-    "Apple": ("aapl_us_m.csv", "USD"),
-    "TSMC": ("tsm_us_m.csv", "USD"),
-}
+
+def initialize_writable_data_dir() -> Path:
+    if not getattr(sys, "frozen", False):
+        return RESOURCE_DIR
+    if not (LOCAL_DATA_DIR / "instrumenty.json").is_file():
+        LOCAL_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        for source in RESOURCE_DIR.iterdir():
+            if source.is_file() and source.suffix.lower() in {".csv", ".json"}:
+                shutil.copy2(source, LOCAL_DATA_DIR / source.name)
+    return LOCAL_DATA_DIR
+
+
+def validate_instrument_config(config: dict) -> None:
+    if not isinstance(config, dict) or config.get("schema_version") != 1:
+        raise ValueError("Nieobsługiwana wersja formatu instrumenty.json.")
+    assets = config.get("assets")
+    files = config.get("files", [])
+    if not isinstance(assets, list) or not isinstance(files, list):
+        raise ValueError("Plik instrumenty.json musi zawierać listy assets i files.")
+
+    file_names = set()
+    for entry in files:
+        filename = entry.get("name", "")
+        digest = entry.get("git_blob_sha1", "")
+        if Path(filename).name != filename or not filename.lower().endswith(".csv"):
+            raise ValueError(f"Nieprawidłowa nazwa pliku w instrumenty.json: {filename!r}")
+        if len(digest) != 40 or any(char not in "0123456789abcdef" for char in digest.lower()):
+            raise ValueError(f"Nieprawidłowa suma Git blob SHA-1 dla {filename}.")
+        if filename in file_names:
+            raise ValueError(f"Powtórzony plik w instrumenty.json: {filename}")
+        file_names.add(filename)
+
+    asset_ids, asset_names = set(), set()
+    valid_calculations = {"price", "eur", "cash_usd", "cash_pln"}
+    for asset in assets:
+        if not isinstance(asset, dict):
+            raise ValueError("Każdy instrument musi być obiektem JSON.")
+        asset_id, name, calculation = asset.get("id"), asset.get("name"), asset.get("calculation")
+        if not asset_id or not name or calculation not in valid_calculations:
+            raise ValueError(f"Nieprawidłowa definicja instrumentu: {asset!r}")
+        if asset_id in asset_ids or name in asset_names:
+            raise ValueError(f"Powtórzony identyfikator lub nazwa instrumentu: {name}")
+        asset_ids.add(asset_id)
+        asset_names.add(name)
+        if calculation == "price":
+            filename = asset.get("file", "")
+            if filename not in file_names or asset.get("currency") not in {"USD", "PLN"}:
+                raise ValueError(f"Instrument {name} ma nieprawidłowy plik lub walutę.")
+
+
+def load_instrument_config(directory: Path) -> dict:
+    config_path = directory / "instrumenty.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    validate_instrument_config(config)
+    return config
+
+
+def git_blob_sha1(content: bytes) -> str:
+    header = b"blob " + str(len(content)).encode("ascii") + b"\0"
+    return hashlib.sha1(header + content).hexdigest()
+
+
+def request_bytes(url: str, timeout: float = 10.0, method: str = "GET") -> bytes:
+    request = urllib.request.Request(
+        url,
+        method=method,
+        headers={"User-Agent": "AnalizatorInwestycyjny"},
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return response.read() if method != "HEAD" else b""
 
 
 def monthly_close(filename: str) -> pd.Series:
@@ -78,6 +150,10 @@ def excel_column_name(number: int) -> str:
 class InvestmentApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
+        global RESOURCE_DIR
+        RESOURCE_DIR = initialize_writable_data_dir()
+        self.instrument_config = load_instrument_config(RESOURCE_DIR)
+        self.assets_by_name = {asset["name"]: asset for asset in self.instrument_config["assets"]}
         self.title(f"Analizator inwestycyjny {APP_VERSION}")
         self.geometry("1550x920")
         self.minsize(1050, 700)
@@ -89,21 +165,30 @@ class InvestmentApp(tk.Tk):
         cpi = cpi_frame["Zamkniecie"].dropna()
         cpi = cpi[cpi > -100]
         self.cpi_index = ((1 + cpi / 100) ** (1 / 12)).cumprod()
-        self.closes = {name: monthly_close(filename) for name, (filename, _) in STOCK_FILES.items()}
+        self.closes = {
+            name: monthly_close(asset["file"])
+            for name, asset in self.assets_by_name.items()
+            if asset.get("calculation") == "price"
+        }
 
-        # Preserve the previous analysis's common starting point and latest
-        # exchange-rate date as the initial date range.
         self.default_start = pd.Timestamp("2005-02-28")
         self.default_end = self.fx.index.max()
         self.value_series: dict[str, pd.Series] = {}
         self.asset_vars: dict[str, bool] = {}
-        self.asset_options = list(STOCK_FILES) + ["EUR (waluta)", "Gotówka USD", "Gotówka PLN"]
-        self.comparison_assets = list(self.asset_options)
+        self.asset_options = list(self.assets_by_name)
+        self.comparison_assets = [
+            name for name in self.instrument_config.get("comparison_assets", self.asset_options)
+            if name in self.assets_by_name
+        ]
         self._sort_reverse: dict[str, bool] = {}
         self._active_cell: tuple[str, str] | None = None
+        self.network_results: queue.Queue = queue.Queue()
+        self.remote_available = False
         self._build_menu()
         self._build_ui()
         self._update_analysis(show_errors=False)
+        self.after(100, self._poll_network_results)
+        self._start_connectivity_probe()
 
     def _build_menu(self) -> None:
         menu_bar = tk.Menu(self)
@@ -115,8 +200,223 @@ class InvestmentApp(tk.Tk):
         file_menu.add_separator()
         file_menu.add_command(label="Zakończ", command=self.destroy, accelerator="Alt+F4")
         menu_bar.add_cascade(label="Plik", menu=file_menu)
+        self.data_menu = tk.Menu(menu_bar, tearoff=False)
+        self.data_menu.add_command(
+            label="Sprawdź aktualizacje instrumentów",
+            command=self._check_remote_updates,
+            state="disabled",
+        )
+        menu_bar.add_cascade(label="Dane", menu=self.data_menu)
         self.config(menu=menu_bar)
         self.bind("<Escape>", lambda _event: self.destroy())
+
+    def _set_remote_status(self, available: bool, text: str) -> None:
+        self.remote_available = available
+        color = "#2e9d54" if available else "#9299a3"
+        self.connection_dot.itemconfigure(
+            self.connection_indicator, fill=color, outline=color
+        )
+        self.connection_text.set(text)
+        state = "normal" if available and not getattr(self, "checking_remote_manifest", False) else "disabled"
+        self.data_menu.entryconfigure(0, state=state)
+
+    def _start_connectivity_probe(self) -> None:
+        self.connection_text.set("Sprawdzanie połączenia z repozytorium…")
+        threading.Thread(target=self._probe_remote_connection, daemon=True).start()
+
+    def _probe_remote_connection(self) -> None:
+        try:
+            request_bytes(REMOTE_PROBE_URL, timeout=6.0, method="HEAD")
+            self.network_results.put(("connection", True, "Repozytorium danych dostępne"))
+        except Exception:
+            self.network_results.put(("connection", False, "Brak dostępu do repozytorium danych"))
+
+    def _check_remote_updates(self) -> None:
+        if not self.remote_available:
+            return
+        self.checking_remote_manifest = True
+        self.data_menu.entryconfigure(0, state="disabled")
+        self.connection_text.set("Sprawdzanie zdalnego katalogu instrumentów…")
+        threading.Thread(target=self._fetch_remote_manifest, daemon=True).start()
+
+    def _fetch_remote_manifest(self) -> None:
+        try:
+            content = request_bytes(REMOTE_MANIFEST_URL)
+            manifest = json.loads(content.decode("utf-8"))
+            validate_instrument_config(manifest)
+            local_manifest = load_instrument_config(RESOURCE_DIR)
+            local_ids = {asset["id"] for asset in local_manifest["assets"]}
+            remote_assets = manifest["assets"]
+            new_assets = [asset for asset in remote_assets if asset["id"] not in local_ids]
+            remote_files = {entry["name"]: entry for entry in manifest.get("files", [])}
+            changed_files = []
+            for filename, entry in remote_files.items():
+                local_path = RESOURCE_DIR / filename
+                local_hash = git_blob_sha1(local_path.read_bytes()) if local_path.is_file() else None
+                if local_hash != entry["git_blob_sha1"]:
+                    changed_files.append(entry)
+            self.network_results.put(("manifest", manifest, new_assets, changed_files, None))
+        except Exception as error:
+            self.network_results.put(("manifest", None, [], [], str(error)))
+
+    def _poll_network_results(self) -> None:
+        try:
+            while True:
+                result = self.network_results.get_nowait()
+                if result[0] == "connection":
+                    self._set_remote_status(result[1], result[2])
+                elif result[0] == "manifest":
+                    self.checking_remote_manifest = False
+                    if result[1] is None:
+                        self._set_remote_status(False, "Nie można odczytać zdalnego katalogu")
+                        messagebox.showerror(
+                            "Sprawdzanie aktualizacji nie powiodło się",
+                            f"Nie udało się pobrać instrumenty.json:\n{result[4]}",
+                            parent=self,
+                        )
+                    else:
+                        self._set_remote_status(True, "Repozytorium danych dostępne")
+                        self._handle_remote_manifest(result[1], result[2], result[3])
+                elif result[0] == "download":
+                    self.checking_remote_manifest = False
+                    if result[1] is None:
+                        self._set_remote_status(True, "Połączono; pobieranie aktualizacji nie powiodło się")
+                        messagebox.showerror("Aktualizacja nie powiodła się", result[2], parent=self)
+                    else:
+                        self._apply_remote_manifest(*result[1])
+        except queue.Empty:
+            pass
+        if self.winfo_exists():
+            self.after(150, self._poll_network_results)
+
+    def _handle_remote_manifest(self, manifest: dict, new_assets: list[dict], changed_files: list[dict]) -> None:
+        accepted_assets = []
+        if new_assets:
+            names = "\n".join(f"• {asset['name']} ({asset.get('type', 'Instrument')})" for asset in new_assets)
+            if messagebox.askyesno(
+                "Nowe instrumenty",
+                f"Znaleziono nowe instrumenty:\n\n{names}\n\nDodać je do lokalnego katalogu? Będą dostępne na liście wyboru.",
+                parent=self,
+            ):
+                accepted_assets = new_assets
+
+        new_candidate_file_names = {
+            asset["file"] for asset in new_assets if asset.get("file")
+        }
+        accepted_new_file_names = {
+            asset["file"] for asset in accepted_assets if asset.get("file")
+        }
+        new_file_records = [
+            entry for entry in changed_files if entry["name"] in accepted_new_file_names
+        ]
+        remaining_updates = [
+            entry for entry in changed_files if entry["name"] not in new_candidate_file_names
+        ]
+        accepted_updates = []
+        if remaining_updates:
+            names = "\n".join(f"• {entry['name']}" for entry in remaining_updates)
+            if messagebox.askyesno(
+                "Nowsze pliki danych",
+                f"Dostępne są nowsze lub brakujące pliki CSV:\n\n{names}\n\nPobrać i zastąpić lokalne pliki?",
+                parent=self,
+            ):
+                accepted_updates = remaining_updates
+
+        selected_files = {entry["name"]: entry for entry in new_file_records + accepted_updates}
+        remote_file_names = {entry["name"] for entry in manifest.get("files", [])}
+        missing_new_data = [
+            asset["name"] for asset in accepted_assets
+            if asset.get("file") and asset["file"] not in remote_file_names
+        ]
+        if missing_new_data:
+            messagebox.showwarning(
+                "Brak danych instrumentu",
+                "Nie można dodać instrumentów bez pliku CSV w zdalnym katalogu:\n"
+                + "\n".join(missing_new_data),
+                parent=self,
+            )
+            accepted_assets = [asset for asset in accepted_assets if asset["name"] not in missing_new_data]
+
+        if not selected_files:
+            if accepted_assets:
+                self._apply_remote_manifest(manifest, accepted_assets, [])
+            elif not new_assets and not changed_files:
+                messagebox.showinfo("Brak aktualizacji", "Lokalny katalog i pliki CSV są aktualne.", parent=self)
+            return
+
+        self.checking_remote_manifest = True
+        self.data_menu.entryconfigure(0, state="disabled")
+        self.connection_text.set("Pobieranie zaakceptowanych danych…")
+        threading.Thread(
+            target=self._download_remote_files,
+            args=(manifest, accepted_assets, list(selected_files.values())),
+            daemon=True,
+        ).start()
+
+    def _download_remote_files(self, manifest: dict, accepted_assets: list[dict], files: list[dict]) -> None:
+        try:
+            downloaded = {}
+            with tempfile.TemporaryDirectory(dir=RESOURCE_DIR) as temporary_directory:
+                temporary_root = Path(temporary_directory)
+                for entry in files:
+                    filename = entry["name"]
+                    content = request_bytes(f"{REMOTE_RAW_BASE}/{filename}")
+                    if git_blob_sha1(content) != entry["git_blob_sha1"]:
+                        raise ValueError(f"Suma kontrolna Git blob nie zgadza się dla {filename}.")
+                    temporary_file = temporary_root / filename
+                    temporary_file.write_bytes(content)
+                    downloaded[filename] = temporary_file
+                for filename, temporary_file in downloaded.items():
+                    os.replace(temporary_file, RESOURCE_DIR / filename)
+            self.network_results.put(("download", (manifest, accepted_assets, files), None))
+        except Exception as error:
+            self.network_results.put(("download", None, str(error)))
+
+    def _apply_remote_manifest(self, manifest: dict, accepted_assets: list[dict], files: list[dict]) -> None:
+        current_assets = {asset["id"]: asset for asset in self.instrument_config["assets"]}
+        for asset in accepted_assets:
+            current_assets[asset["id"]] = asset
+        self.instrument_config["assets"] = list(current_assets.values())
+        updated_names = {entry["name"] for entry in files}
+        file_entries = {entry["name"]: entry for entry in self.instrument_config.get("files", [])}
+        records_to_save = {entry["name"]: entry for entry in files}
+        remote_file_entries = {entry["name"]: entry for entry in manifest.get("files", [])}
+        for asset in accepted_assets:
+            filename = asset.get("file")
+            if filename in remote_file_entries:
+                records_to_save[filename] = remote_file_entries[filename]
+        file_entries.update(records_to_save)
+        self.instrument_config["files"] = list(file_entries.values())
+        self.assets_by_name = {asset["name"]: asset for asset in self.instrument_config["assets"]}
+        self.fx = load_monthly_csv("fx_m.csv", ["EUR", "USD"]).dropna(subset=["EUR", "USD"])
+        cpi = load_monthly_csv("cpiyus_m_m.csv", ["Zamkniecie"])["Zamkniecie"].dropna()
+        self.cpi_index = ((1 + cpi[cpi > -100] / 100) ** (1 / 12)).cumprod()
+        self.closes = {
+            name: monthly_close(asset["file"])
+            for name, asset in self.assets_by_name.items()
+            if asset.get("calculation") == "price"
+        }
+        previous_default_end = self.default_end
+        self.default_end = self.fx.index.max()
+        try:
+            if self._month(self.end_var.get()) == previous_default_end:
+                self.end_var.set(self.default_end.strftime("%Y-%m"))
+        except Exception:
+            pass
+        self.asset_options = list(self.assets_by_name)
+        self.asset_choice.configure(values=self.asset_options)
+        self._save_instrument_config()
+        self.checking_remote_manifest = False
+        self._set_remote_status(True, "Repozytorium danych dostępne")
+        self._update_analysis(show_errors=False)
+        self.status_var.set(
+            f"Zaktualizowano lokalny katalog i {len(updated_names)} plików CSV."
+        )
+        messagebox.showinfo(
+            "Aktualizacja zakończona",
+            f"Dodano instrumentów: {len(accepted_assets)}\nPobrano plików CSV: {len(updated_names)}",
+            parent=self,
+        )
 
     def _build_ui(self) -> None:
         style = ttk.Style(self)
@@ -125,6 +425,10 @@ class InvestmentApp(tk.Tk):
         style.configure("Treeview.Heading", font=("Segoe UI", 9, "bold"))
         style.configure("TLabel", background="#f3f5f8", font=("Segoe UI", 9))
         style.configure("Controls.TFrame", background="#f3f5f8")
+
+        # Reserve the bottom row before expandable content is packed.
+        status_bar = ttk.Frame(self, padding=(12, 2))
+        status_bar.pack(fill=tk.X, side=tk.BOTTOM)
 
         ttk.Label(self, text="Wartość inwestycji", font=("Segoe UI", 17, "bold")).pack(
             anchor="w", padx=16, pady=(10, 2)
@@ -182,12 +486,12 @@ class InvestmentApp(tk.Tk):
         )
         controls.columnconfigure(10, weight=1)
 
-        panes = ttk.Panedwindow(self, orient=tk.HORIZONTAL)
-        panes.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 6))
-        table_frame = ttk.Frame(panes, padding=4)
-        chart_frame = ttk.Frame(panes, padding=4)
-        panes.add(table_frame, weight=5)
-        panes.add(chart_frame, weight=6)
+        self.pages = ttk.Notebook(self)
+        self.pages.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 6))
+        table_frame = ttk.Frame(self.pages, padding=4)
+        chart_frame = ttk.Frame(self.pages, padding=4)
+        self.pages.add(table_frame, text="Tabela")
+        self.pages.add(chart_frame, text="Wykres")
 
         self.columns = ("plot", "asset", "start", "start_pln", "end_date", "end_usd", "end_pln", "real_usd", "return")
         self.table = ttk.Treeview(table_frame, columns=self.columns, show="headings")
@@ -242,7 +546,21 @@ class InvestmentApp(tk.Tk):
             self,
             text="* przy nazwie instrumentu oznacza brak uwzględnienia wypłat. Korekta inflacyjna jest szacunkowa (CPI z pliku to roczne wskaźniki).",
             wraplength=1500,
-        ).pack(anchor="w", padx=16, pady=(0, 8))
+        ).pack(anchor="w", padx=16, pady=(0, 4))
+
+        self.connection_dot = tk.Canvas(
+            status_bar, width=14, height=14, highlightthickness=0, background="#f3f5f8"
+        )
+        self.connection_dot.pack(side=tk.LEFT, padx=(2, 5))
+        self.connection_indicator = self.connection_dot.create_oval(
+            2, 2, 12, 12, fill="#9299a3", outline="#9299a3"
+        )
+        self.connection_text = tk.StringVar(value="Brak sprawdzenia połączenia")
+        ttk.Label(status_bar, textvariable=self.connection_text).pack(side=tk.LEFT, padx=(0, 14))
+        ttk.Label(
+            status_bar,
+            text=f"Wersja {APP_VERSION} | Katalog uruchomienia: {EXECUTABLE_DIR}",
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
 
     @staticmethod
     def _month(value: str) -> pd.Timestamp:
@@ -304,20 +622,21 @@ class InvestmentApp(tk.Tk):
         usd_rate = self.fx["USD"]
         period_fx = self.fx.loc[(self.fx.index >= start) & (self.fx.index <= end)]
 
-        if name == "Gotówka USD":
+        calculation = self.assets_by_name[name].get("calculation")
+        if calculation == "cash_usd":
             if period_fx.empty:
                 return pd.Series(dtype=float, name=name)
             initial_usd = amount if currency == "USD" else amount / float(period_fx["USD"].iloc[0])
             return pd.Series(initial_usd, index=period_fx.index, name=name)
 
-        if name == "Gotówka PLN":
+        if calculation == "cash_pln":
             period_fx = period_fx.dropna(subset=["USD"])
             if period_fx.empty:
                 return pd.Series(dtype=float, name=name)
             initial_pln = amount * float(period_fx["USD"].iloc[0]) if currency == "USD" else amount
             return (initial_pln / period_fx["USD"]).rename(name)
 
-        if name == "EUR (waluta)":
+        if calculation == "eur":
             period_fx = period_fx.dropna(subset=["EUR", "USD"])
             if period_fx.empty:
                 return pd.Series(dtype=float, name=name)
@@ -328,7 +647,7 @@ class InvestmentApp(tk.Tk):
         close = self.closes[name].loc[(self.closes[name].index >= start) & (self.closes[name].index <= end)]
         if close.empty:
             return pd.Series(dtype=float, name=name)
-        instrument_currency = STOCK_FILES[name][1]
+        instrument_currency = self.assets_by_name[name]["currency"]
         if instrument_currency == "USD":
             initial_usd = amount if currency == "USD" else amount / float(usd_rate.loc[close.index[0]])
             return (initial_usd * close / close.iloc[0]).rename(name)
@@ -398,6 +717,16 @@ class InvestmentApp(tk.Tk):
             else:
                 self.status_var.set(str(error))
 
+    def _save_instrument_config(self) -> None:
+        self.instrument_config["comparison_assets"] = self.comparison_assets
+        config_path = RESOURCE_DIR / "instrumenty.json"
+        temporary_path = config_path.with_suffix(".json.tmp")
+        temporary_path.write_text(
+            json.dumps(self.instrument_config, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        temporary_path.replace(config_path)
+
     def _add_asset(self) -> None:
         name = self.asset_choice_var.get()
         if not name:
@@ -407,6 +736,7 @@ class InvestmentApp(tk.Tk):
             return
         self.comparison_assets.append(name)
         self.asset_vars.setdefault(name, True)
+        self._save_instrument_config()
         self._update_analysis()
 
     def _remove_asset(self) -> None:
@@ -415,6 +745,7 @@ class InvestmentApp(tk.Tk):
             self.status_var.set("Wybierz aktywo znajdujące się w porównaniu.")
             return
         self.comparison_assets.remove(name)
+        self._save_instrument_config()
         self._update_analysis()
 
     def _populate_table(self, rows: list[tuple]) -> None:

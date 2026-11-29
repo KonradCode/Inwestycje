@@ -27,5 +27,22 @@ Instalator kopiuje aplikację, biblioteki i pliki CSV do Program Files, tworzy
 skrót w menu Start oraz opcjonalny skrót na pulpicie. Inno Setup 6 można pobrać
 z oficjalnej strony: https://jrsoftware.org/isinfo.php.
 
+## Katalog instrumentów i aktualizacje danych
+
+`Dane/instrumenty.json` jest lokalnym źródłem listy instrumentów i zapisuje też
+`comparison_assets`, czyli aktywa aktualnie wybrane do analizy. Aplikacja nie
+pobiera katalogu automatycznie. Przy uruchomieniu sprawdza jedynie dostępność
+repozytorium; połączenie sygnalizuje kropka na pasku stanu. Polecenie
+`Dane > Sprawdź aktualizacje instrumentów` jest dostępne tylko przy połączeniu.
+
+Ręczne sprawdzenie porównuje lokalny katalog z
+`KonradCode/Data/Inwestycje/instrumenty.json`. Nowe instrumenty i nowsze CSV
+są wyświetlane użytkownikowi, a dodanie lub pobranie wymaga potwierdzenia.
+Zdalny plik powinien zawierać listy `assets` i `files`; każdy rekord pliku ma
+`name` oraz Git blob SHA-1 w `git_blob_sha1`. Przyjęte instrumenty i pliki są
+zapisywane lokalnie. W instalacji katalog zapisywalny znajduje się w
+`%LOCALAPPDATA%/AnalizatorInwestycyjny/dane`; przy uruchomieniu ze źródeł jest
+to `Dane/`.
+
 Skrypty zwiększają wersję w `VERSION` po udanym zbudowaniu odpowiedniego
 wydania. Wygenerowane katalogi `build/` i `dist/` nie są śledzone przez Git.

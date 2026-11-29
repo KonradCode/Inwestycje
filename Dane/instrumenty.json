@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "files": [
+    {"name": "fx_m.csv", "git_blob_sha1": "582f5396d0d29899d3baf8a5e624b8566f13d6cd"},
+    {"name": "cpiyus_m_m.csv", "git_blob_sha1": "f25bd05c4c883f25f5ff94319f638673d1102f4a"},
+    {"name": "11b_m.csv", "git_blob_sha1": "90e80996619cc0fbc4a7e1974edadca7fd057507"},
+    {"name": "orcl_us_m.csv", "git_blob_sha1": "a9a8ee8d18bd0b65345043a026b8d407337ff895"},
+    {"name": "msft_us_m.csv", "git_blob_sha1": "2d6dbffc560c386a34f962caa1d51518e179fb30"},
+    {"name": "etfbtbsp_pl_m.csv", "git_blob_sha1": "220651782b9b720ef253c6046667f5f883d40461"},
+    {"name": "ief_us_m1.csv", "git_blob_sha1": "5f7cb653d174b5665160462ac9a3027905e3b94b"},
+    {"name": "googl_us_m.csv", "git_blob_sha1": "94887fcd7eae7c528ab95f15ba2763e2da587d87"},
+    {"name": "meta_us_m.csv", "git_blob_sha1": "fba12cbe38cad31b429cd3b32c90283b223c708f"},
+    {"name": "nvda_us_m.csv", "git_blob_sha1": "e02911099dc543b91ab684b1667f7593e4138fb9"},
+    {"name": "avgo_us_m.csv", "git_blob_sha1": "c74867d00994ad76810688b2e64b68d874c2f5cd"},
+    {"name": "amzn_us_m.csv", "git_blob_sha1": "756b1b3d1e9c284ce041036e8f512d3f2fb86dc9"},
+    {"name": "aapl_us_m.csv", "git_blob_sha1": "8a3cf6142946f423d687b49165cc17b13ad01ce1"},
+    {"name": "tsm_us_m.csv", "git_blob_sha1": "65c13fc36eda274fb23a2ea80a07a299cbda1d56"}
+  ],
+  "assets": [
+    {"id": "11b", "name": "11 bit studios", "type": "Akcje", "calculation": "price", "file": "11b_m.csv", "currency": "PLN"},
+    {"id": "oracle", "name": "Oracle", "type": "Akcje", "calculation": "price", "file": "orcl_us_m.csv", "currency": "USD"},
+    {"id": "microsoft", "name": "Microsoft", "type": "Akcje", "calculation": "price", "file": "msft_us_m.csv", "currency": "USD"},
+    {"id": "etfbtbsp", "name": "PLN Obligacje(ETF B-TBSP*)", "type": "Obligacje", "calculation": "price", "file": "etfbtbsp_pl_m.csv", "currency": "PLN"},
+    {"id": "ief", "name": "USD Obligacje(IEF*)", "type": "Obligacje", "calculation": "price", "file": "ief_us_m1.csv", "currency": "USD"},
+    {"id": "googl", "name": "Alphabet (GOOGL)", "type": "Akcje", "calculation": "price", "file": "googl_us_m.csv", "currency": "USD"},
+    {"id": "meta", "name": "Meta", "type": "Akcje", "calculation": "price", "file": "meta_us_m.csv", "currency": "USD"},
+    {"id": "nvda", "name": "NVIDIA", "type": "Akcje", "calculation": "price", "file": "nvda_us_m.csv", "currency": "USD"},
+    {"id": "avgo", "name": "Broadcom", "type": "Akcje", "calculation": "price", "file": "avgo_us_m.csv", "currency": "USD"},
+    {"id": "amzn", "name": "Amazon", "type": "Akcje", "calculation": "price", "file": "amzn_us_m.csv", "currency": "USD"},
+    {"id": "aapl", "name": "Apple", "type": "Akcje", "calculation": "price", "file": "aapl_us_m.csv", "currency": "USD"},
+    {"id": "tsm", "name": "TSMC", "type": "Akcje", "calculation": "price", "file": "tsm_us_m.csv", "currency": "USD"},
+    {"id": "eur", "name": "EUR (waluta)", "type": "Waluty", "calculation": "eur"},
+    {"id": "cash_usd", "name": "Gotówka USD", "type": "Gotówka", "calculation": "cash_usd"},
+    {"id": "cash_pln", "name": "Gotówka PLN", "type": "Gotówka", "calculation": "cash_pln"}
+  ],
+  "comparison_assets": [
+    "11 bit studios", "Oracle", "Microsoft", "PLN Obligacje(ETF B-TBSP*)", "USD Obligacje(IEF*)", "Alphabet (GOOGL)", "Meta", "NVIDIA", "Broadcom", "Amazon", "Apple", "TSMC", "EUR (waluta)", "Gotówka USD", "Gotówka PLN"
+  ]
+}

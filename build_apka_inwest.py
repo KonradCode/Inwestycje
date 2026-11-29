@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -50,22 +51,8 @@ def main() -> None:
     version = VERSION_FILE.read_text(encoding="utf-8").strip()
     VERSION_INFO_FILE.write_text(make_version_info(version), encoding="utf-8")
 
-    data_files = [
-        "fx_m.csv",
-        "cpiyus_m_m.csv",
-        "11b_m.csv",
-        "orcl_us_m.csv",
-        "msft_us_m.csv",
-        "etfbtbsp_pl_m.csv",
-        "ief_us_m1.csv",
-        "googl_us_m.csv",
-        "meta_us_m.csv",
-        "nvda_us_m.csv",
-        "avgo_us_m.csv",
-        "amzn_us_m.csv",
-        "aapl_us_m.csv",
-        "tsm_us_m.csv",
-    ]
+    instrument_config = json.loads((ROOT / "Dane" / "instrumenty.json").read_text(encoding="utf-8"))
+    data_files = [entry["name"] for entry in instrument_config["files"]] + ["instrumenty.json"]
     # To build both variants again, switch to:
     # build_modes = ("--onefile", "--onedir")
     build_modes = ("--onefile",)

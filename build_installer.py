@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -19,22 +20,6 @@ ISS_FILE = ROOT / "installer.iss"
 STAGING_ROOT = ROOT / "build" / "installer" / "staging"
 PAYLOAD_DIR = STAGING_ROOT / APP_NAME
 DATA_DIR = ROOT / "Dane"
-DATA_FILES = [
-    "fx_m.csv",
-    "cpiyus_m_m.csv",
-    "11b_m.csv",
-    "orcl_us_m.csv",
-    "msft_us_m.csv",
-    "etfbtbsp_pl_m.csv",
-    "ief_us_m1.csv",
-    "googl_us_m.csv",
-    "meta_us_m.csv",
-    "nvda_us_m.csv",
-    "avgo_us_m.csv",
-    "amzn_us_m.csv",
-    "aapl_us_m.csv",
-    "tsm_us_m.csv",
-]
 
 
 def find_inno_compiler() -> Path | None:
@@ -57,6 +42,8 @@ def find_inno_compiler() -> Path | None:
 def main() -> None:
     version = VERSION_FILE.read_text(encoding="utf-8").strip()
     VERSION_INFO_FILE.write_text(make_version_info(version), encoding="utf-8")
+    instrument_config = json.loads((DATA_DIR / "instrumenty.json").read_text(encoding="utf-8"))
+    data_files = [entry["name"] for entry in instrument_config["files"]] + ["instrumenty.json"]
 
     command = [
         sys.executable,
@@ -84,7 +71,7 @@ def main() -> None:
 
     packaged_data = PAYLOAD_DIR / "dane"
     packaged_data.mkdir(parents=True, exist_ok=True)
-    for filename in DATA_FILES:
+    for filename in data_files:
         source = DATA_DIR / filename
         if not source.is_file():
             raise FileNotFoundError(f"Brak pliku danych aplikacji: {source}")
