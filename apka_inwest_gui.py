@@ -41,6 +41,16 @@ RESOURCE_DIR = next(
     (directory for directory in RESOURCE_CANDIDATES if (directory / "fx_m.csv").is_file()),
     APP_DIR,
 )
+LOCALES_CANDIDATES = (
+    EXECUTABLE_DIR / "locales",
+    BUNDLE_DIR / "locales",
+    APP_DIR / "locales",
+    RESOURCE_DIR / "locales",
+)
+LOCALES_DIR = next(
+    (directory for directory in LOCALES_CANDIDATES if (directory / "pl.json").is_file()),
+    APP_DIR / "locales",
+)
 APP_NAME = "AnalizatorInwestycyjny"
 LOCAL_DATA_DIR = Path(
     os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")
@@ -50,6 +60,11 @@ REMOTE_MANIFEST_URL = f"{REMOTE_RAW_BASE}/instrumenty.json"
 REMOTE_PROBE_URL = f"{REMOTE_RAW_BASE}/fx_m.csv"
 REMOTE_CONTENTS_API = "https://api.github.com/repos/KonradCode/Data/contents/Inwestycje"
 NON_INSTRUMENT_PREFIXES = ("fx_", "cpi", "pkb_", "10y", "podsumowanie_", "apka_inwest_")
+CPI_FILES = {
+    "USD": "cpiyus_m_m.csv",
+    "PLN": "cpiypl_m_m.csv",
+    "EUR": "cpiyeu_m_m.csv",
+}
 KNOWN_INSTRUMENT_METADATA = {
     "ale_m.csv": ("ale", "Allegro (ALE)", "Akcje", "PLN"),
     "cdr_m.csv": ("cdr", "CD Projekt (CDR)", "Akcje", "PLN"),
@@ -392,6 +407,67 @@ def load_monthly_csv(filename: str, columns: list[str]) -> pd.DataFrame:
     return frame.groupby(level=0).last().dropna(how="all")
 
 
+def load_cpi_index(directory: Path, filename: str) -> pd.Series:
+    path = directory / filename
+    if not path.is_file():
+        return pd.Series(dtype=float)
+    frame = pd.read_csv(path, comment="#", parse_dates=["Data"])
+    frame = frame.set_index("Data").sort_index()
+    series = pd.to_numeric(frame["Zamkniecie"], errors="coerce").dropna()
+    series = series[series > -100]
+    if series.empty:
+        return pd.Series(dtype=float)
+    series.index = series.index.to_period("M").to_timestamp("M")
+    series = series.groupby(level=0).last()
+    return ((1 + series / 100) ** (1 / 12)).cumprod()
+
+
+def load_all_cpi_indices(directory: Path) -> dict[str, pd.Series]:
+    return {curr: load_cpi_index(directory, filename) for curr, filename in CPI_FILES.items()}
+
+
+def discover_locales(locales_dir: Path | None = None) -> dict[str, dict]:
+    directory = LOCALES_DIR if locales_dir is None else locales_dir
+    locales: dict[str, dict] = {}
+    if directory.is_dir():
+        for path in sorted(directory.glob("*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                code = str(data.get("code") or path.stem).strip()
+                if code and isinstance(data.get("strings"), dict):
+                    data["code"] = code
+                    data.setdefault("language_name", code.upper())
+                    locales[code] = data
+            except Exception:
+                continue
+    ordered: dict[str, dict] = {}
+    for preferred in ("pl", "en"):
+        if preferred in locales:
+            ordered[preferred] = locales.pop(preferred)
+    for code in sorted(locales):
+        ordered[code] = locales[code]
+    return ordered
+
+
+def load_locale(code: str, available_locales: dict[str, dict]) -> dict:
+    base = available_locales.get("pl") or (next(iter(available_locales.values())) if available_locales else {})
+    selected = available_locales.get(code) or base
+    merged_strings = dict(base.get("strings", {}))
+    merged_strings.update(selected.get("strings", {}))
+    merged_assets = dict(base.get("asset_names", {}))
+    merged_assets.update(selected.get("asset_names", {}))
+    merged_types = dict(base.get("asset_types", {}))
+    merged_types.update(selected.get("asset_types", {}))
+    return {
+        "code": selected.get("code", code),
+        "language_name": selected.get("language_name", code.upper()),
+        "months": list(selected.get("months") or base.get("months") or [str(m) for m in range(1, 13)]),
+        "asset_names": merged_assets,
+        "asset_types": merged_types,
+        "strings": merged_strings,
+    }
+
+
 def excel_column_name(number: int) -> str:
     result = ""
     while number:
@@ -401,54 +477,7 @@ def excel_column_name(number: int) -> str:
 
 
 CURRENCY_TABS = ("USD", "PLN", "EUR")
-TABLE_COLUMNS = ("plot", "asset", "start", "start_ref", "end_date", "end_main", "end_secondary", "real_usd", "return")
-TABLE_COLUMN_CONFIG = {
-    "USD": {
-        "tab_title": "Instrumenty (USD)",
-        "sheet_name": "Instrumenty USD",
-        "headers": {
-            "plot": "Wykres",
-            "asset": "Instrument",
-            "start": "Początek",
-            "start_ref": "Start (PLN)",
-            "end_date": "Koniec",
-            "end_main": "Koniec (USD)",
-            "end_secondary": "Koniec (PLN)",
-            "real_usd": "USD realnie*",
-            "return": "Zwrot (USD)",
-        },
-    },
-    "PLN": {
-        "tab_title": "Instrumenty (PLN)",
-        "sheet_name": "Instrumenty PLN",
-        "headers": {
-            "plot": "Wykres",
-            "asset": "Instrument",
-            "start": "Początek",
-            "start_ref": "Start (PLN)",
-            "end_date": "Koniec",
-            "end_main": "Koniec (PLN)",
-            "end_secondary": "Koniec (USD)",
-            "real_usd": "USD realnie*",
-            "return": "Zwrot (PLN)",
-        },
-    },
-    "EUR": {
-        "tab_title": "Instrumenty (EUR)",
-        "sheet_name": "Instrumenty EUR",
-        "headers": {
-            "plot": "Wykres",
-            "asset": "Instrument",
-            "start": "Początek",
-            "start_ref": "Start (EUR)",
-            "end_date": "Koniec",
-            "end_main": "Koniec (EUR)",
-            "end_secondary": "Koniec (PLN)",
-            "real_usd": "USD realnie*",
-            "return": "Zwrot (EUR)",
-        },
-    },
-}
+TABLE_COLUMNS = ("plot", "asset", "remove", "start", "start_val", "end_date", "end_val", "real_val", "return")
 
 
 def asof_float(series: pd.Series, target: pd.Timestamp) -> float | None:
@@ -573,7 +602,7 @@ def summarize_asset(
     name: str,
     series: pd.Series,
     fx: pd.DataFrame,
-    cpi_index: pd.Series,
+    cpi_indices: dict[str, pd.Series] | pd.Series,
     amount: float,
     input_currency: str,
     target_currency: str = "USD",
@@ -588,31 +617,24 @@ def summarize_asset(
     if None in (start_usd_pln, start_eur_pln, end_usd_pln, end_eur_pln):
         return None
 
-    start_vals = {
-        curr: convert_amount(amount, input_currency, curr, start_usd_pln, start_eur_pln)
-        for curr in CURRENCY_TABS
-    }
+    start_val = convert_amount(amount, input_currency, target_currency, start_usd_pln, start_eur_pln)
     final_usd = float(series.iloc[-1])
-    final_pln = final_usd * end_usd_pln
-    final_eur = final_pln / end_eur_pln
-    end_vals = {"USD": final_usd, "PLN": final_pln, "EUR": final_eur}
+    end_val = convert_amount(final_usd, "USD", target_currency, end_usd_pln, end_eur_pln)
 
-    cpi_start = asof_float(cpi_index, first_date)
-    cpi_end = asof_float(cpi_index, last_date)
+    if isinstance(cpi_indices, dict):
+        cpi_series = cpi_indices.get(target_currency, pd.Series(dtype=float))
+    else:
+        cpi_series = cpi_indices if target_currency == "USD" else pd.Series(dtype=float)
+
+    cpi_start = asof_float(cpi_series, first_date)
+    cpi_end = asof_float(cpi_series, last_date)
     if cpi_start is None or cpi_end is None or cpi_start == 0:
-        real_final_usd = float("nan")
+        real_val = float("nan")
     else:
-        real_final_usd = final_usd / (cpi_end / cpi_start)
+        real_val = end_val / (cpi_end / cpi_start)
 
-    return_pct = (end_vals[target_currency] / start_vals[target_currency] - 1) * 100
-    if target_currency == "USD":
-        start_ref, end_main, end_secondary = start_vals["PLN"], end_vals["USD"], end_vals["PLN"]
-    elif target_currency == "PLN":
-        start_ref, end_main, end_secondary = start_vals["PLN"], end_vals["PLN"], end_vals["USD"]
-    else:
-        start_ref, end_main, end_secondary = start_vals["EUR"], end_vals["EUR"], end_vals["PLN"]
-
-    return (name, first_date, last_date, start_ref, end_main, end_secondary, real_final_usd, return_pct)
+    return_pct = (end_val / start_val - 1) * 100
+    return (name, first_date, last_date, start_val, end_val, real_val, return_pct)
 
 
 class InvestmentApp(tk.Tk):
@@ -624,18 +646,23 @@ class InvestmentApp(tk.Tk):
         if discover_local_instruments(RESOURCE_DIR, self.instrument_config):
             validate_instrument_config(self.instrument_config)
             save_json_atomic(RESOURCE_DIR / "instrumenty.json", self.instrument_config)
+
+        self.available_locales = discover_locales()
+        configured_lang = str(self.instrument_config.get("language", "pl"))
+        if configured_lang not in self.available_locales and self.available_locales:
+            configured_lang = next(iter(self.available_locales))
+        self.current_lang = configured_lang
+        self.locale = load_locale(self.current_lang, self.available_locales)
+        self.lang_var = tk.StringVar(value=self.current_lang)
+
         self.assets_by_name = {asset["name"]: asset for asset in self.instrument_config["assets"]}
-        self.title(f"Analizator inwestycyjny {APP_VERSION}")
         self.geometry("1550x920")
         self.minsize(1050, 700)
         self.configure(bg="#f3f5f8")
 
         self.fx = load_monthly_csv("fx_m.csv", ["EUR", "USD"])
         self.fx = self.fx.dropna(subset=["EUR", "USD"])
-        cpi_frame = load_monthly_csv("cpiyus_m_m.csv", ["Zamkniecie"])
-        cpi = cpi_frame["Zamkniecie"].dropna()
-        cpi = cpi[cpi > -100]
-        self.cpi_index = ((1 + cpi / 100) ** (1 / 12)).cumprod()
+        self.cpi_indices = load_all_cpi_indices(RESOURCE_DIR)
         self.closes = {
             name: monthly_close(asset["file"])
             for name, asset in self.assets_by_name.items()
@@ -651,39 +678,110 @@ class InvestmentApp(tk.Tk):
             name for name in self.instrument_config.get("comparison_assets", self.asset_options)
             if name in self.assets_by_name
         ]
+        self._available_display_to_canonical: dict[str, str] = {}
+        self._row_asset_map: dict[tuple[str, str], str] = {}
         self._sort_reverse: dict[tuple[str, str], bool] = {}
         self._active_cell: tuple[str, str, str] | None = None
         self.tables: dict[str, ttk.Treeview] = {}
         self.table_headers: dict[str, dict[str, str]] = {}
         self.network_results: queue.Queue = queue.Queue()
         self.remote_available = False
+        self._conn_status_key = "status.conn.unknown"
+        self.title(self._tr("app.title", version=APP_VERSION))
         self._build_menu()
         self._build_ui()
+        self._refresh_available_assets()
         self._update_analysis(show_errors=False)
         self.after(100, self._poll_network_results)
         self._start_connectivity_probe()
+
+    def _tr(self, key: str, **kwargs) -> str:
+        template = self.locale.get("strings", {}).get(key, key)
+        return template.format(**kwargs) if kwargs else template
+
+    def _tr_asset(self, name: str) -> str:
+        return self.locale.get("asset_names", {}).get(name, name)
+
+    def _tr_type(self, asset_type: str) -> str:
+        return self.locale.get("asset_types", {}).get(asset_type, asset_type)
+
+    def _set_language(self, code: str) -> None:
+        if code == self.current_lang or code not in self.available_locales:
+            return
+        self.current_lang = code
+        self.lang_var.set(code)
+        self.locale = load_locale(code, self.available_locales)
+        self.instrument_config["language"] = code
+        self._save_instrument_config()
+        self._apply_language()
+
+    def _apply_language(self) -> None:
+        self.title(self._tr("app.title", version=APP_VERSION))
+        self._build_menu()
+        self._set_remote_status(self.remote_available, self._conn_status_key)
+        self.header_label.configure(text=self._tr("app.header"))
+        self.start_group.configure(text=self._tr("controls.from"))
+        self.end_group.configure(text=self._tr("controls.to"))
+        self.amount_group.configure(text=self._tr("controls.amount"))
+        self.update_button.configure(text=self._tr("controls.update"))
+        self.asset_label.configure(text=self._tr("controls.asset"))
+        self.add_button.configure(text=self._tr("controls.add"))
+        self.chart_currency_label.configure(text=self._tr("chart.currency"))
+        self.footer_note_label.configure(text=self._tr("footer.note"))
+        self.data_dir_label.configure(
+            text=self._tr("status.data_dir", version=APP_VERSION, path=RESOURCE_DIR)
+        )
+        self.copy_menu.entryconfigure(0, label=self._tr("context.copy_cell"))
+        self.copy_menu.entryconfigure(1, label=self._tr("context.copy_row"))
+
+        for index, curr in enumerate(CURRENCY_TABS):
+            self.pages.tab(index, text=self._tr("tabs.instruments", currency=curr))
+            headers = self._build_table_headers(curr)
+            self.table_headers[curr] = headers
+            table = self.tables[curr]
+            for column in self.columns:
+                if column != "plot":
+                    table.heading(column, text=headers[column])
+        self.pages.tab(len(CURRENCY_TABS), text=self._tr("tabs.chart"))
+
+        self._refresh_available_assets()
+        self._update_analysis(show_errors=False)
 
     def _build_menu(self) -> None:
         menu_bar = tk.Menu(self)
         file_menu = tk.Menu(menu_bar, tearoff=False)
         export_menu = tk.Menu(file_menu, tearoff=False)
-        export_menu.add_command(label="Instrumenty do Excela (.xlsx)", command=self._export_table_excel)
-        export_menu.add_command(label="Wykres do JPG", command=self._export_chart_jpg)
-        file_menu.add_cascade(label="Eksportuj", menu=export_menu)
+        export_menu.add_command(label=self._tr("menu.export_excel"), command=self._export_table_excel)
+        export_menu.add_command(label=self._tr("menu.export_jpg"), command=self._export_chart_jpg)
+        file_menu.add_cascade(label=self._tr("menu.export"), menu=export_menu)
         file_menu.add_separator()
-        file_menu.add_command(label="Zakończ", command=self.destroy, accelerator="Alt+F4")
-        menu_bar.add_cascade(label="Plik", menu=file_menu)
+        file_menu.add_command(label=self._tr("menu.exit"), command=self.destroy, accelerator="Alt+F4")
+        menu_bar.add_cascade(label=self._tr("menu.file"), menu=file_menu)
+
         self.data_menu = tk.Menu(menu_bar, tearoff=False)
+        data_state = "normal" if getattr(self, "remote_available", False) and not getattr(self, "checking_remote_manifest", False) else "disabled"
         self.data_menu.add_command(
-            label="Sprawdź aktualizacje instrumentów",
+            label=self._tr("menu.check_updates"),
             command=self._check_remote_updates,
-            state="disabled",
+            state=data_state,
         )
         self.data_menu.add_command(
-            label="Skanuj lokalne pliki CSV",
+            label=self._tr("menu.scan_local"),
             command=self._scan_local_instruments,
         )
-        menu_bar.add_cascade(label="Dane", menu=self.data_menu)
+        menu_bar.add_cascade(label=self._tr("menu.data"), menu=self.data_menu)
+
+        if self.available_locales:
+            lang_menu = tk.Menu(menu_bar, tearoff=False)
+            for code, loc_data in self.available_locales.items():
+                lang_menu.add_radiobutton(
+                    label=f"{loc_data.get('language_name', code)} ({code})",
+                    variable=self.lang_var,
+                    value=code,
+                    command=lambda selected=code: self._set_language(selected),
+                )
+            menu_bar.add_cascade(label=self._tr("menu.language"), menu=lang_menu)
+
         self.config(menu=menu_bar)
         self.bind("<Escape>", lambda _event: self.destroy())
 
@@ -691,8 +789,8 @@ class InvestmentApp(tk.Tk):
         added = discover_local_instruments(RESOURCE_DIR, self.instrument_config)
         if not added:
             messagebox.showinfo(
-                "Brak nowych plików",
-                f"Nie znaleziono nowych plików CSV z instrumentami w:\n{RESOURCE_DIR}",
+                self._tr("dialog.local_none_title"),
+                self._tr("dialog.local_none_msg", path=RESOURCE_DIR),
                 parent=self,
             )
             return
@@ -701,45 +799,48 @@ class InvestmentApp(tk.Tk):
         for asset in added:
             self.closes[asset["name"]] = monthly_close(asset["file"])
         self.asset_options = list(self.assets_by_name)
-        self.asset_choice.configure(values=self.asset_options)
+        self._refresh_available_assets()
         self._save_instrument_config()
-        self.status_var.set(f"Wykryto lokalnie nowe instrumenty: {len(added)}.")
-        names = "\n".join(f"• {asset['name']} ({asset['file']})" for asset in added[:15])
+        self.status_var.set(self._tr("status.local_found", count=len(added)))
+        lines = [f"• {self._tr_asset(asset['name'])} ({asset['file']})" for asset in added[:15]]
         if len(added) > 15:
-            names += f"\n… oraz {len(added) - 15} więcej"
+            lines.append(self._tr("dialog.more_items", count=len(added) - 15))
         messagebox.showinfo(
-            "Dodano lokalne instrumenty",
-            f"Nowe instrumenty są już dostępne na liście wyboru Aktywo:\n\n{names}",
+            self._tr("dialog.local_added_title"),
+            self._tr("dialog.local_added_msg", names="\n".join(lines)),
             parent=self,
         )
 
-    def _set_remote_status(self, available: bool, text: str) -> None:
+    def _set_remote_status(self, available: bool, status_key: str) -> None:
         self.remote_available = available
+        self._conn_status_key = status_key
         color = "#2e9d54" if available else "#9299a3"
         self.connection_dot.itemconfigure(
             self.connection_indicator, fill=color, outline=color
         )
-        self.connection_text.set(text)
+        self.connection_text.set(self._tr(status_key))
         state = "normal" if available and not getattr(self, "checking_remote_manifest", False) else "disabled"
         self.data_menu.entryconfigure(0, state=state)
 
     def _start_connectivity_probe(self) -> None:
-        self.connection_text.set("Sprawdzanie połączenia z repozytorium…")
+        self._conn_status_key = "status.conn.checking"
+        self.connection_text.set(self._tr(self._conn_status_key))
         threading.Thread(target=self._probe_remote_connection, daemon=True).start()
 
     def _probe_remote_connection(self) -> None:
         try:
             request_bytes(REMOTE_PROBE_URL, timeout=6.0, method="HEAD")
-            self.network_results.put(("connection", True, "Repozytorium danych dostępne"))
+            self.network_results.put(("connection", True, "status.conn.online"))
         except Exception:
-            self.network_results.put(("connection", False, "Brak dostępu do repozytorium danych"))
+            self.network_results.put(("connection", False, "status.conn.offline"))
 
     def _check_remote_updates(self) -> None:
         if not self.remote_available:
             return
         self.checking_remote_manifest = True
         self.data_menu.entryconfigure(0, state="disabled")
-        self.connection_text.set("Sprawdzanie zdalnego katalogu instrumentów…")
+        self._conn_status_key = "status.conn.manifest_checking"
+        self.connection_text.set(self._tr(self._conn_status_key))
         threading.Thread(target=self._fetch_remote_manifest, daemon=True).start()
 
     def _fetch_remote_manifest(self) -> None:
@@ -784,20 +885,20 @@ class InvestmentApp(tk.Tk):
                 elif result[0] == "manifest":
                     self.checking_remote_manifest = False
                     if result[1] is None:
-                        self._set_remote_status(False, "Nie można odczytać zdalnego katalogu")
+                        self._set_remote_status(False, "status.conn.manifest_error")
                         messagebox.showerror(
-                            "Sprawdzanie aktualizacji nie powiodło się",
-                            f"Nie udało się pobrać instrumenty.json:\n{result[4]}",
+                            self._tr("error.manifest_title"),
+                            self._tr("error.manifest_msg", error=result[4]),
                             parent=self,
                         )
                     else:
-                        self._set_remote_status(True, "Repozytorium danych dostępne")
+                        self._set_remote_status(True, "status.conn.online")
                         self._handle_remote_manifest(result[1], result[2], result[3])
                 elif result[0] == "download":
                     self.checking_remote_manifest = False
                     if result[1] is None:
-                        self._set_remote_status(True, "Połączono; pobieranie aktualizacji nie powiodło się")
-                        messagebox.showerror("Aktualizacja nie powiodła się", result[2], parent=self)
+                        self._set_remote_status(True, "status.conn.download_error")
+                        messagebox.showerror(self._tr("error.update_failed"), result[2], parent=self)
                     else:
                         self._apply_remote_manifest(*result[1])
         except queue.Empty:
@@ -808,13 +909,15 @@ class InvestmentApp(tk.Tk):
     def _handle_remote_manifest(self, manifest: dict, new_assets: list[dict], changed_files: list[dict]) -> None:
         accepted_assets = []
         if new_assets:
-            lines = [f"• {asset['name']} ({asset.get('type', 'Instrument')})" for asset in new_assets]
+            lines = [
+                f"• {self._tr_asset(asset['name'])} ({self._tr_type(asset.get('type', 'Instrument'))})"
+                for asset in new_assets
+            ]
             if len(lines) > 15:
-                lines = lines[:15] + [f"… oraz {len(lines) - 15} więcej"]
-            names = "\n".join(lines)
+                lines = lines[:15] + [self._tr("dialog.more_items", count=len(lines) - 15)]
             if messagebox.askyesno(
-                "Nowe instrumenty",
-                f"Znaleziono nowe instrumenty ({len(new_assets)}):\n\n{names}\n\nDodać je do lokalnego katalogu? Będą dostępne na liście wyboru.",
+                self._tr("dialog.new_assets_title"),
+                self._tr("dialog.new_assets_msg", count=len(new_assets), names="\n".join(lines)),
                 parent=self,
             ):
                 accepted_assets = new_assets
@@ -835,11 +938,10 @@ class InvestmentApp(tk.Tk):
         if remaining_updates:
             lines = [f"• {entry['name']}" for entry in remaining_updates]
             if len(lines) > 15:
-                lines = lines[:15] + [f"… oraz {len(lines) - 15} więcej"]
-            names = "\n".join(lines)
+                lines = lines[:15] + [self._tr("dialog.more_items", count=len(lines) - 15)]
             if messagebox.askyesno(
-                "Nowsze pliki danych",
-                f"Dostępne są nowsze lub brakujące pliki CSV ({len(remaining_updates)}):\n\n{names}\n\nPobrać i zastąpić lokalne pliki?",
+                self._tr("dialog.updated_files_title"),
+                self._tr("dialog.updated_files_msg", count=len(remaining_updates), names="\n".join(lines)),
                 parent=self,
             ):
                 accepted_updates = remaining_updates
@@ -852,9 +954,8 @@ class InvestmentApp(tk.Tk):
         ]
         if missing_new_data:
             messagebox.showwarning(
-                "Brak danych instrumentu",
-                "Nie można dodać instrumentów bez pliku CSV w zdalnym katalogu:\n"
-                + "\n".join(missing_new_data),
+                self._tr("dialog.missing_data_title"),
+                self._tr("dialog.missing_data_msg", names="\n".join(missing_new_data)),
                 parent=self,
             )
             accepted_assets = [asset for asset in accepted_assets if asset["name"] not in missing_new_data]
@@ -863,12 +964,17 @@ class InvestmentApp(tk.Tk):
             if accepted_assets:
                 self._apply_remote_manifest(manifest, accepted_assets, [])
             elif not new_assets and not changed_files:
-                messagebox.showinfo("Brak aktualizacji", "Lokalny katalog i pliki CSV są aktualne.", parent=self)
+                messagebox.showinfo(
+                    self._tr("dialog.up_to_date_title"),
+                    self._tr("dialog.up_to_date_msg"),
+                    parent=self,
+                )
             return
 
         self.checking_remote_manifest = True
         self.data_menu.entryconfigure(0, state="disabled")
-        self.connection_text.set("Pobieranie zaakceptowanych danych…")
+        self._conn_status_key = "status.conn.downloading"
+        self.connection_text.set(self._tr(self._conn_status_key))
         threading.Thread(
             target=self._download_remote_files,
             args=(manifest, accepted_assets, list(selected_files.values())),
@@ -884,7 +990,7 @@ class InvestmentApp(tk.Tk):
                     filename = entry["name"]
                     content = request_bytes(f"{REMOTE_RAW_BASE}/{filename}")
                     if git_blob_sha1(content) != entry["git_blob_sha1"]:
-                        raise ValueError(f"Suma kontrolna Git blob nie zgadza się dla {filename}.")
+                        raise ValueError(f"Git blob SHA-1 mismatch for {filename}.")
                     temporary_file = temporary_root / filename
                     temporary_file.write_bytes(content)
                     downloaded[filename] = temporary_file
@@ -914,8 +1020,7 @@ class InvestmentApp(tk.Tk):
             validate_instrument_config(self.instrument_config)
             self.assets_by_name = {asset["name"]: asset for asset in self.instrument_config["assets"]}
             self.fx = load_monthly_csv("fx_m.csv", ["EUR", "USD"]).dropna(subset=["EUR", "USD"])
-            cpi = load_monthly_csv("cpiyus_m_m.csv", ["Zamkniecie"])["Zamkniecie"].dropna()
-            self.cpi_index = ((1 + cpi[cpi > -100] / 100) ** (1 / 12)).cumprod()
+            self.cpi_indices = load_all_cpi_indices(RESOURCE_DIR)
             self.closes = {
                 name: monthly_close(asset["file"])
                 for name, asset in self.assets_by_name.items()
@@ -929,25 +1034,40 @@ class InvestmentApp(tk.Tk):
             except Exception:
                 pass
             self.asset_options = list(self.assets_by_name)
-            self.asset_choice.configure(values=self.asset_options)
+            self._refresh_available_assets()
             self._save_instrument_config()
         except Exception as error:
             self.checking_remote_manifest = False
-            self._set_remote_status(True, "Połączono; błąd wczytywania zaktualizowanych danych")
-            messagebox.showerror("Błąd aktualizacji danych", str(error), parent=self)
+            self._set_remote_status(True, "status.conn.apply_error")
+            messagebox.showerror(self._tr("error.apply_failed"), str(error), parent=self)
             return
 
         self.checking_remote_manifest = False
-        self._set_remote_status(True, "Repozytorium danych dostępne")
+        self._set_remote_status(True, "status.conn.online")
         self._update_analysis(show_errors=False)
-        self.status_var.set(
-            f"Zaktualizowano lokalny katalog i {len(updated_names)} plików CSV."
-        )
+        self.status_var.set(self._tr("status.remote_updated", count=len(updated_names)))
         messagebox.showinfo(
-            "Aktualizacja zakończona",
-            f"Dodano instrumentów: {len(accepted_assets) + len(discovered_local)}\nPobrano plików CSV: {len(updated_names)}",
+            self._tr("dialog.update_done_title"),
+            self._tr(
+                "dialog.update_done_msg",
+                assets=len(accepted_assets) + len(discovered_local),
+                files=len(updated_names),
+            ),
             parent=self,
         )
+
+    def _build_table_headers(self, target_currency: str) -> dict[str, str]:
+        return {
+            "plot": self._tr("table.col.plot"),
+            "asset": self._tr("table.col.asset"),
+            "remove": self._tr("table.col.remove"),
+            "start": self._tr("table.col.start"),
+            "start_val": self._tr("table.col.start_val", currency=target_currency),
+            "end_date": self._tr("table.col.end_date"),
+            "end_val": self._tr("table.col.end_val", currency=target_currency),
+            "real_val": self._tr("table.col.real_val", currency=target_currency),
+            "return": self._tr("table.col.return", currency=target_currency),
+        }
 
     def _build_ui(self) -> None:
         style = ttk.Style(self)
@@ -960,90 +1080,89 @@ class InvestmentApp(tk.Tk):
         # Reserve bottom rows before expandable content is packed.
         status_bar = ttk.Frame(self, padding=(12, 2))
         status_bar.pack(fill=tk.X, side=tk.BOTTOM)
-        ttk.Label(
+        self.footer_note_label = ttk.Label(
             self,
-            text="* przy nazwie instrumentu oznacza brak uwzględnienia wypłat. Korekta inflacyjna jest szacunkowa (CPI z pliku to roczne wskaźniki).",
+            text=self._tr("footer.note"),
             wraplength=1500,
-        ).pack(side=tk.BOTTOM, anchor="w", padx=16, pady=(0, 4))
+        )
+        self.footer_note_label.pack(side=tk.BOTTOM, anchor="w", padx=16, pady=(0, 4))
         self.status_var = tk.StringVar(value="")
         ttk.Label(self, textvariable=self.status_var, wraplength=1500).pack(
             side=tk.BOTTOM, anchor="w", padx=16, pady=(0, 2)
         )
 
-        ttk.Label(self, text="Wartość inwestycji", font=("Segoe UI", 17, "bold")).pack(
-            anchor="w", padx=16, pady=(10, 2)
-        )
+        self.header_label = ttk.Label(self, text=self._tr("app.header"), font=("Segoe UI", 17, "bold"))
+        self.header_label.pack(anchor="w", padx=16, pady=(10, 2))
 
         controls = ttk.Frame(self, style="Controls.TFrame", padding=(14, 6))
         controls.pack(fill=tk.X)
-        start_group = ttk.LabelFrame(controls, text="Od", padding=4)
-        start_group.grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self.start_group = ttk.LabelFrame(controls, text=self._tr("controls.from"), padding=4)
+        self.start_group.grid(row=0, column=0, sticky="w", padx=(0, 8))
         self.start_var = tk.StringVar(value=self.default_start.strftime("%Y-%m"))
-        ttk.Entry(start_group, textvariable=self.start_var, width=9).pack(side=tk.LEFT)
+        ttk.Entry(self.start_group, textvariable=self.start_var, width=9).pack(side=tk.LEFT)
         ttk.Button(
-            start_group,
+            self.start_group,
             text="📅",
             width=3,
             command=lambda: self._open_month_picker(self.start_var),
         ).pack(side=tk.LEFT, padx=(4, 0))
 
-        end_group = ttk.LabelFrame(controls, text="Do", padding=4)
-        end_group.grid(row=0, column=1, sticky="w", padx=(0, 8))
+        self.end_group = ttk.LabelFrame(controls, text=self._tr("controls.to"), padding=4)
+        self.end_group.grid(row=0, column=1, sticky="w", padx=(0, 8))
         self.end_var = tk.StringVar(value=self.default_end.strftime("%Y-%m"))
-        ttk.Entry(end_group, textvariable=self.end_var, width=9).pack(side=tk.LEFT)
+        ttk.Entry(self.end_group, textvariable=self.end_var, width=9).pack(side=tk.LEFT)
         ttk.Button(
-            end_group,
+            self.end_group,
             text="📅",
             width=3,
             command=lambda: self._open_month_picker(self.end_var),
         ).pack(side=tk.LEFT, padx=(4, 0))
 
-        amount_group = ttk.LabelFrame(controls, text="Kwota", padding=4)
-        amount_group.grid(row=0, column=2, sticky="w", padx=(0, 8))
+        self.amount_group = ttk.LabelFrame(controls, text=self._tr("controls.amount"), padding=4)
+        self.amount_group.grid(row=0, column=2, sticky="w", padx=(0, 8))
         self.amount_var = tk.StringVar(value=f"{INITIAL_USD:.2f}")
-        ttk.Entry(amount_group, textvariable=self.amount_var, width=13).pack(side=tk.LEFT)
+        ttk.Entry(self.amount_group, textvariable=self.amount_var, width=13).pack(side=tk.LEFT)
         self.currency_var = tk.StringVar(value="USD")
         ttk.Combobox(
-            amount_group, textvariable=self.currency_var, values=CURRENCY_TABS, width=6, state="readonly"
+            self.amount_group, textvariable=self.currency_var, values=CURRENCY_TABS, width=6, state="readonly"
         ).pack(side=tk.LEFT, padx=(4, 0))
-        ttk.Button(controls, text="Aktualizuj", command=self._update_analysis).grid(row=0, column=3)
+        self.update_button = ttk.Button(controls, text=self._tr("controls.update"), command=self._update_analysis)
+        self.update_button.grid(row=0, column=3)
 
-        ttk.Label(controls, text="Aktywo:").grid(row=1, column=0, sticky="w", padx=(0, 4), pady=(8, 0))
-        self.asset_choice_var = tk.StringVar(value=self.asset_options[0])
+        self.asset_label = ttk.Label(controls, text=self._tr("controls.asset"))
+        self.asset_label.grid(row=1, column=0, sticky="w", padx=(0, 4), pady=(8, 0))
+        self.asset_choice_var = tk.StringVar(value="")
         self.asset_choice = ttk.Combobox(
             controls,
             textvariable=self.asset_choice_var,
-            values=self.asset_options,
+            values=(),
             width=30,
             state="readonly",
         )
         self.asset_choice.grid(row=1, column=1, columnspan=2, sticky="w", pady=(8, 0))
-        ttk.Button(controls, text="Dodaj do porównania", command=self._add_asset).grid(
-            row=1, column=3, padx=(10, 4), pady=(8, 0)
-        )
-        ttk.Button(controls, text="Usuń z porównania", command=self._remove_asset).grid(
-            row=1, column=4, padx=(4, 0), pady=(8, 0)
-        )
+        self.add_button = ttk.Button(controls, text=self._tr("controls.add"), command=self._add_asset)
+        self.add_button.grid(row=1, column=3, padx=(10, 4), pady=(8, 0))
         controls.columnconfigure(10, weight=1)
 
         self.pages = ttk.Notebook(self)
         self.pages.pack(fill=tk.BOTH, expand=True, padx=12, pady=(0, 6))
         self.columns = TABLE_COLUMNS
         self.copy_menu = tk.Menu(self, tearoff=False)
-        self.copy_menu.add_command(label="Kopiuj komórkę", command=self._copy_active_cell)
-        self.copy_menu.add_command(label="Kopiuj cały wiersz", command=self._copy_active_row)
+        self.copy_menu.add_command(label=self._tr("context.copy_cell"), command=self._copy_active_cell)
+        self.copy_menu.add_command(label=self._tr("context.copy_row"), command=self._copy_active_row)
 
         for curr in CURRENCY_TABS:
             tab_frame = ttk.Frame(self.pages, padding=4)
-            self.pages.add(tab_frame, text=TABLE_COLUMN_CONFIG[curr]["tab_title"])
+            self.pages.add(tab_frame, text=self._tr("tabs.instruments", currency=curr))
             self.tables[curr] = self._create_instrument_table(tab_frame, curr)
         self.table = self.tables["USD"]
 
         chart_frame = ttk.Frame(self.pages, padding=4)
-        self.pages.add(chart_frame, text="Wykres")
+        self.pages.add(chart_frame, text=self._tr("tabs.chart"))
         chart_controls = ttk.Frame(chart_frame, padding=(4, 2))
         chart_controls.pack(fill=tk.X)
-        ttk.Label(chart_controls, text="Waluta wykresu:").pack(side=tk.LEFT, padx=(0, 6))
+        self.chart_currency_label = ttk.Label(chart_controls, text=self._tr("chart.currency"))
+        self.chart_currency_label.pack(side=tk.LEFT, padx=(0, 6))
         self.chart_currency_var = tk.StringVar(value="USD")
         chart_currency_box = ttk.Combobox(
             chart_controls, textvariable=self.chart_currency_var, values=CURRENCY_TABS, width=6, state="readonly"
@@ -1063,41 +1182,50 @@ class InvestmentApp(tk.Tk):
         self.connection_indicator = self.connection_dot.create_oval(
             2, 2, 12, 12, fill="#9299a3", outline="#9299a3"
         )
-        self.connection_text = tk.StringVar(value="Brak sprawdzenia połączenia")
+        self.connection_text = tk.StringVar(value=self._tr(self._conn_status_key))
         ttk.Label(status_bar, textvariable=self.connection_text).pack(side=tk.LEFT, padx=(0, 14))
-        ttk.Label(
+        self.data_dir_label = ttk.Label(
             status_bar,
-            text=f"Wersja {APP_VERSION} | Dane: {RESOURCE_DIR}",
-        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+            text=self._tr("status.data_dir", version=APP_VERSION, path=RESOURCE_DIR),
+        )
+        self.data_dir_label.pack(side=tk.LEFT, fill=tk.X, expand=True)
 
     def _create_instrument_table(self, parent: ttk.Frame, target_currency: str) -> ttk.Treeview:
         table = ttk.Treeview(parent, columns=self.columns, show="headings")
-        headers = dict(TABLE_COLUMN_CONFIG[target_currency]["headers"])
+        headers = self._build_table_headers(target_currency)
         self.table_headers[target_currency] = headers
         widths = {
             "plot": 78,
-            "asset": 175,
-            "start": 78,
-            "start_ref": 105,
-            "end_date": 78,
-            "end_main": 115,
-            "end_secondary": 115,
-            "real_usd": 115,
+            "asset": 185,
+            "remove": 76,
+            "start": 80,
+            "start_val": 115,
+            "end_date": 80,
+            "end_val": 115,
+            "real_val": 115,
             "return": 105,
         }
+        anchors = {
+            "plot": "center",
+            "asset": "w",
+            "remove": "center",
+        }
         for column in self.columns:
-            heading_command = (
-                self._toggle_all_plot
-                if column == "plot"
-                else lambda curr=target_currency, selected=column: self._sort_column(curr, selected)
-            )
-            heading_text = "☑ Wykres" if column == "plot" else headers[column]
+            if column == "plot":
+                heading_command = self._toggle_all_plot
+                heading_text = f"☑ {headers[column]}"
+            elif column == "remove":
+                heading_command = lambda: None
+                heading_text = headers[column]
+            else:
+                heading_command = lambda curr=target_currency, selected=column: self._sort_column(curr, selected)
+                heading_text = headers[column]
             table.heading(column, text=heading_text, command=heading_command)
             table.column(
                 column,
                 width=widths[column],
-                minwidth=64 if column == "plot" else 70,
-                anchor="center" if column == "plot" else ("w" if column == "asset" else "e"),
+                minwidth=64 if column in {"plot", "remove"} else 70,
+                anchor=anchors.get(column, "e"),
             )
         table.bind("<Button-1>", lambda event, curr=target_currency: self._on_table_click(curr, event))
         table.bind("<Button-3>", lambda event, curr=target_currency: self._show_table_context_menu(curr, event))
@@ -1127,19 +1255,16 @@ class InvestmentApp(tk.Tk):
             initial_year, initial_month = self.default_start.year, self.default_start.month
 
         picker = tk.Toplevel(self)
-        picker.title("Wybierz miesiąc")
+        picker.title(self._tr("picker.title"))
         picker.transient(self)
         picker.resizable(False, False)
         picker.grab_set()
         year_var = tk.StringVar(value=str(initial_year))
-        months = (
-            "Styczeń", "Luty", "Marzec", "Kwiecień", "Maj", "Czerwiec",
-            "Lipiec", "Sierpień", "Wrzesień", "Październik", "Listopad", "Grudzień",
-        )
+        months = self.locale.get("months", [str(m) for m in range(1, 13)])
 
         year_row = ttk.Frame(picker, padding=(10, 10, 10, 4))
         year_row.pack(fill=tk.X)
-        ttk.Label(year_row, text="Rok:").pack(side=tk.LEFT, padx=(0, 6))
+        ttk.Label(year_row, text=self._tr("picker.year")).pack(side=tk.LEFT, padx=(0, 6))
         ttk.Spinbox(year_row, from_=1900, to=2100, textvariable=year_var, width=8).pack(side=tk.LEFT)
 
         month_frame = ttk.Frame(picker, padding=8)
@@ -1151,7 +1276,11 @@ class InvestmentApp(tk.Tk):
                 if not 1900 <= year <= 2100:
                     raise ValueError
             except ValueError:
-                messagebox.showerror("Nieprawidłowy rok", "Wybierz rok z zakresu 1900–2100.", parent=picker)
+                messagebox.showerror(
+                    self._tr("picker.invalid_year_title"),
+                    self._tr("picker.invalid_year_msg"),
+                    parent=picker,
+                )
                 return
             target.set(f"{year:04d}-{month_number:02d}")
             picker.destroy()
@@ -1167,7 +1296,7 @@ class InvestmentApp(tk.Tk):
             if month_number == initial_month:
                 button.focus_set()
 
-        ttk.Button(picker, text="Anuluj", command=picker.destroy).pack(pady=(2, 10))
+        ttk.Button(picker, text=self._tr("picker.cancel"), command=picker.destroy).pack(pady=(2, 10))
         picker.bind("<Escape>", lambda _event: picker.destroy())
 
     def _calculate_asset(self, name: str, start: pd.Timestamp, end: pd.Timestamp, amount: float, currency: str) -> pd.Series:
@@ -1182,14 +1311,27 @@ class InvestmentApp(tk.Tk):
             currency=currency,
         )
 
+    def _refresh_available_assets(self) -> None:
+        available = [name for name in self.asset_options if name not in self.comparison_assets]
+        display_values = [self._tr_asset(name) for name in available]
+        self._available_display_to_canonical = dict(zip(display_values, available))
+        self.asset_choice.configure(values=display_values)
+        if display_values:
+            if self.asset_choice_var.get() not in self._available_display_to_canonical:
+                self.asset_choice_var.set(display_values[0])
+            self.add_button.configure(state="normal")
+        else:
+            self.asset_choice_var.set("")
+            self.add_button.configure(state="disabled")
+
     def _update_analysis(self, show_errors: bool = True) -> None:
         try:
             start = self._month(self.start_var.get())
             end = self._month(self.end_var.get())
             if end > self.fx.index.max():
-                raise ValueError(f"Dostępne dane kończą się w {self.fx.index.max():%Y-%m}.")
+                raise ValueError(self._tr("error.end_limit", date=f"{self.fx.index.max():%Y-%m}"))
             if start > end:
-                raise ValueError("Data początkowa nie może być późniejsza niż końcowa.")
+                raise ValueError(self._tr("error.start_after_end"))
             amount_text = self.amount_var.get().strip().replace(" ", "")
             if "," in amount_text and "." in amount_text:
                 amount_text = amount_text.replace(",", "")
@@ -1197,14 +1339,22 @@ class InvestmentApp(tk.Tk):
                 amount_text = amount_text.replace(",", ".")
             amount = float(amount_text)
             if amount <= 0:
-                raise ValueError("Kwota musi być większa od zera.")
+                raise ValueError(self._tr("error.amount_positive"))
             currency = self.currency_var.get()
             if currency not in CURRENCY_TABS:
-                raise ValueError("Wybierz walutę USD, PLN albo EUR.")
+                raise ValueError(self._tr("error.currency"))
 
             requested_assets = list(self.comparison_assets)
             self.value_series = {}
             rows_by_currency: dict[str, list[tuple]] = {curr: [] for curr in CURRENCY_TABS}
+            if not requested_assets:
+                for curr in CURRENCY_TABS:
+                    self._populate_table(curr, [])
+                self._sync_plot_checkboxes()
+                self._draw_plot()
+                self.status_var.set(self._tr("status.empty"))
+                return
+
             for name in requested_assets:
                 series = self._calculate_asset(name, start, end, amount, currency).dropna()
                 if series.empty:
@@ -1216,7 +1366,7 @@ class InvestmentApp(tk.Tk):
                         name=name,
                         series=series,
                         fx=self.fx,
-                        cpi_index=self.cpi_index,
+                        cpi_indices=self.cpi_indices,
                         amount=amount,
                         input_currency=currency,
                         target_currency=curr,
@@ -1232,19 +1382,24 @@ class InvestmentApp(tk.Tk):
                     rows_by_currency[curr].append(per_currency_rows[curr])
 
             if not self.value_series:
-                raise ValueError("Brak danych dla wybranego zakresu dat.")
+                raise ValueError(self._tr("error.no_data_range"))
             for curr in CURRENCY_TABS:
-                rows_by_currency[curr].sort(key=lambda row: row[7], reverse=True)
+                rows_by_currency[curr].sort(key=lambda row: row[6], reverse=True)
                 self._populate_table(curr, rows_by_currency[curr])
             self._sync_plot_checkboxes()
             self._draw_plot()
             self.status_var.set(
-                f"Kwota początkowa: {amount:,.2f} {currency}. "
-                f"Zakres wybrany: {start:%Y-%m} – {end:%Y-%m}."
+                self._tr(
+                    "status.initial",
+                    amount=f"{amount:,.2f}",
+                    currency=currency,
+                    start=f"{start:%Y-%m}",
+                    end=f"{end:%Y-%m}",
+                )
             )
         except Exception as error:
             if show_errors:
-                messagebox.showerror("Nie można zaktualizować analizy", str(error), parent=self)
+                messagebox.showerror(self._tr("error.analysis_title"), str(error), parent=self)
             else:
                 self.status_var.set(str(error))
 
@@ -1253,47 +1408,56 @@ class InvestmentApp(tk.Tk):
         save_json_atomic(RESOURCE_DIR / "instrumenty.json", self.instrument_config)
 
     def _add_asset(self) -> None:
-        name = self.asset_choice_var.get()
+        display_name = self.asset_choice_var.get()
+        name = self._available_display_to_canonical.get(display_name)
         if not name:
+            self.status_var.set(self._tr("status.select_asset"))
             return
         if name in self.comparison_assets:
-            self.status_var.set(f"{name} jest już w porównaniu.")
+            self.status_var.set(self._tr("status.already_added", name=display_name))
             return
         self.comparison_assets.append(name)
         self.asset_vars.setdefault(name, True)
+        self._refresh_available_assets()
         self._save_instrument_config()
         self._update_analysis()
 
-    def _remove_asset(self) -> None:
-        name = self.asset_choice_var.get()
-        if not name or name not in self.comparison_assets:
-            self.status_var.set("Wybierz aktywo znajdujące się w porównaniu.")
+    def _remove_asset_by_name(self, name: str) -> None:
+        if name not in self.comparison_assets:
             return
         self.comparison_assets.remove(name)
+        self._refresh_available_assets()
         self._save_instrument_config()
         self._update_analysis()
+        self.status_var.set(self._tr("status.removed_asset", name=self._tr_asset(name)))
 
     def _populate_table(self, target_currency: str, rows: list[tuple]) -> None:
         table = self.tables[target_currency]
         table.delete(*table.get_children())
-        for name, start_date, end_date, start_ref, end_main, end_secondary, real_usd, return_pct in rows:
+        for key in [key for key in self._row_asset_map if key[0] == target_currency]:
+            del self._row_asset_map[key]
+
+        remove_label = self._tr("table.remove_cell")
+        no_data_label = self._tr("table.no_data")
+        for name, start_date, end_date, start_val, end_val, real_val, return_pct in rows:
             self.asset_vars.setdefault(name, True)
             display_return = 0.0 if abs(return_pct) < 0.005 else return_pct
-            table.insert(
+            item_id = table.insert(
                 "",
                 tk.END,
                 values=(
                     "☑" if self.asset_vars[name] else "☐",
-                    name,
+                    self._tr_asset(name),
+                    remove_label,
                     start_date.strftime("%Y-%m"),
-                    f"{start_ref:,.2f}",
+                    f"{start_val:,.2f}",
                     end_date.strftime("%Y-%m"),
-                    f"{end_main:,.2f}",
-                    f"{end_secondary:,.2f}",
-                    "—" if pd.isna(real_usd) else f"{real_usd:,.2f}",
+                    f"{end_val:,.2f}",
+                    no_data_label if pd.isna(real_val) else f"{real_val:,.2f}",
                     f"{display_return:+,.2f}%",
                 ),
             )
+            self._row_asset_map[(target_currency, item_id)] = name
 
     def _draw_plot(self) -> None:
         self.axes.clear()
@@ -1302,7 +1466,7 @@ class InvestmentApp(tk.Tk):
         for name, series in self.value_series.items():
             if self.asset_vars.get(name, True):
                 plotted = convert_series_currency(series, self.fx, chart_currency)
-                self.axes.plot(plotted.index, plotted.values, label=name, linewidth=1.6)
+                self.axes.plot(plotted.index, plotted.values, label=self._tr_asset(name), linewidth=1.6)
                 any_line = True
 
         formatters = {
@@ -1310,15 +1474,16 @@ class InvestmentApp(tk.Tk):
             "PLN": "{x:,.0f} zł",
             "EUR": "€{x:,.0f}",
         }
-        self.axes.set_title(f"Wartość inwestycji w czasie ({chart_currency})")
-        self.axes.set_xlabel("Data")
-        self.axes.set_ylabel(f"Wartość portfela ({chart_currency})")
+        self.axes.set_title(self._tr("chart.title", currency=chart_currency))
+        self.axes.set_xlabel(self._tr("chart.xlabel"))
+        self.axes.set_ylabel(self._tr("chart.ylabel", currency=chart_currency))
         self.axes.yaxis.set_major_formatter(StrMethodFormatter(formatters.get(chart_currency, "{x:,.0f}")))
         self.axes.grid(True, alpha=0.25)
         if any_line:
             self.axes.legend(loc="best", fontsize="small")
         else:
-            self.axes.text(0.5, 0.5, "Wybierz co najmniej jedno aktywo", ha="center", va="center", transform=self.axes.transAxes)
+            empty_key = "chart.empty" if self.value_series else "chart.no_assets"
+            self.axes.text(0.5, 0.5, self._tr(empty_key), ha="center", va="center", transform=self.axes.transAxes)
         self.figure.tight_layout()
         self.chart.draw_idle()
 
@@ -1326,11 +1491,12 @@ class InvestmentApp(tk.Tk):
         all_checked = bool(self.value_series) and all(
             self.asset_vars.get(name, True) for name in self.value_series
         )
-        header_text = "☑ Wykres" if all_checked else "☐ Wykres"
-        for table in self.tables.values():
+        prefix = "☑" if all_checked else "☐"
+        header_text = f"{prefix} {self._tr('table.col.plot')}"
+        for curr, table in self.tables.items():
             table.heading("plot", text=header_text)
             for item_id in table.get_children(""):
-                name = table.set(item_id, "asset")
+                name = self._row_asset_map.get((curr, item_id), table.set(item_id, "asset"))
                 table.set(item_id, "plot", "☑" if self.asset_vars.get(name, True) else "☐")
 
     def _toggle_all_plot(self) -> None:
@@ -1352,30 +1518,33 @@ class InvestmentApp(tk.Tk):
             if 0 <= column_index < len(self.columns):
                 self._active_cell = (target_currency, row_id, self.columns[column_index])
         if row_id and column_id == "#1":
-            name = table.set(row_id, "asset")
+            name = self._row_asset_map.get((target_currency, row_id), table.set(row_id, "asset"))
             self.asset_vars[name] = not self.asset_vars.get(name, True)
             self._sync_plot_checkboxes()
             self._draw_plot()
+            return "break"
+        if row_id and column_id == "#3":
+            name = self._row_asset_map.get((target_currency, row_id), table.set(row_id, "asset"))
+            self._remove_asset_by_name(name)
             return "break"
         return None
 
     def _export_table_excel(self) -> None:
         output = filedialog.asksaveasfilename(
             parent=self,
-            title="Eksportuj instrumenty do Excela",
+            title=self._tr("dialog.export_excel_title"),
             defaultextension=".xlsx",
-            initialfile="porownanie_inwestycji.xlsx",
-            filetypes=[("Excel Workbook", "*.xlsx")],
+            initialfile=self._tr("export.default_xlsx"),
+            filetypes=[(self._tr("export.filetype_excel"), "*.xlsx")],
         )
         if not output:
             return
 
-        export_columns = [column for column in self.columns if column != "plot"]
+        export_columns = [column for column in self.columns if column not in {"plot", "remove"}]
         numeric_styles = {
-            "start_ref": 1,
-            "end_main": 1,
-            "end_secondary": 1,
-            "real_usd": 1,
+            "start_val": 1,
+            "end_val": 1,
+            "real_val": 1,
             "return": 2,
         }
         main_ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -1409,7 +1578,7 @@ class InvestmentApp(tk.Tk):
         for index, curr in enumerate(CURRENCY_TABS, start=1):
             rel_id = f"rId{index}"
             ET.SubElement(sheets, tag(main_ns, "sheet"), {
-                "name": TABLE_COLUMN_CONFIG[curr]["sheet_name"],
+                "name": self._tr("export.sheet_name", currency=curr),
                 "sheetId": str(index),
                 tag(office_rel_ns, "id"): rel_id,
             })
@@ -1455,6 +1624,7 @@ class InvestmentApp(tk.Tk):
         cell_styles = ET.SubElement(styles, tag(main_ns, "cellStyles"), {"count": "1"})
         ET.SubElement(cell_styles, tag(main_ns, "cellStyle"), {"name": "Normal", "xfId": "0", "builtinId": "0"})
 
+        no_data_label = self._tr("table.no_data")
         worksheets: list[ET.Element] = []
         for curr in CURRENCY_TABS:
             table = self.tables[curr]
@@ -1477,13 +1647,17 @@ class InvestmentApp(tk.Tk):
                         inline = ET.SubElement(cell, tag(main_ns, "is"))
                         ET.SubElement(inline, tag(main_ns, "t")).text = value
                     elif column in numeric_styles:
-                        cell = ET.SubElement(row_element, tag(main_ns, "c"), {"r": cell_ref, "s": str(numeric_styles[column])})
                         clean_value = value.strip().replace(",", "").replace("%", "").replace("+", "")
-                        if clean_value and clean_value != "—":
+                        if clean_value and clean_value not in {"—", no_data_label}:
+                            cell = ET.SubElement(row_element, tag(main_ns, "c"), {"r": cell_ref, "s": str(numeric_styles[column])})
                             number = float(clean_value)
                             if column == "return":
                                 number /= 100
                             ET.SubElement(cell, tag(main_ns, "v")).text = repr(number)
+                        else:
+                            cell = ET.SubElement(row_element, tag(main_ns, "c"), {"r": cell_ref, "t": "inlineStr"})
+                            inline = ET.SubElement(cell, tag(main_ns, "is"))
+                            ET.SubElement(inline, tag(main_ns, "t")).text = value
                     else:
                         cell = ET.SubElement(row_element, tag(main_ns, "c"), {"r": cell_ref, "t": "inlineStr"})
                         inline = ET.SubElement(cell, tag(main_ns, "is"))
@@ -1503,26 +1677,42 @@ class InvestmentApp(tk.Tk):
                         ET.tostring(worksheet, encoding="utf-8", xml_declaration=True),
                     )
         except Exception as error:
-            messagebox.showerror("Błąd eksportu", f"Nie udało się zapisać pliku Excel:\n{error}", parent=self)
+            messagebox.showerror(
+                self._tr("error.export_title"),
+                self._tr("error.export_excel", error=error),
+                parent=self,
+            )
             return
-        messagebox.showinfo("Eksport zakończony", f"Zapisano instrumenty (USD, PLN, EUR) do pliku:\n{output}", parent=self)
+        messagebox.showinfo(
+            self._tr("dialog.done_title"),
+            self._tr("dialog.export_excel_done", path=output),
+            parent=self,
+        )
 
     def _export_chart_jpg(self) -> None:
         output = filedialog.asksaveasfilename(
             parent=self,
-            title="Eksportuj wykres do JPG",
+            title=self._tr("dialog.export_chart_title"),
             defaultextension=".jpg",
-            initialfile="wykres_inwestycji.jpg",
-            filetypes=[("JPEG image", "*.jpg *.jpeg")],
+            initialfile=self._tr("export.default_jpg"),
+            filetypes=[(self._tr("export.filetype_jpg"), "*.jpg *.jpeg")],
         )
         if not output:
             return
         try:
             self.figure.savefig(output, format="jpg", dpi=300, bbox_inches="tight", facecolor="white")
         except Exception as error:
-            messagebox.showerror("Błąd eksportu", f"Nie udało się zapisać wykresu:\n{error}", parent=self)
+            messagebox.showerror(
+                self._tr("error.export_title"),
+                self._tr("error.export_chart", error=error),
+                parent=self,
+            )
             return
-        messagebox.showinfo("Eksport zakończony", f"Zapisano wykres do pliku:\n{output}", parent=self)
+        messagebox.showinfo(
+            self._tr("dialog.done_title"),
+            self._tr("dialog.export_chart_done", path=output),
+            parent=self,
+        )
 
     def _show_table_context_menu(self, target_currency: str, event: tk.Event):
         table = self.tables[target_currency]
@@ -1568,18 +1758,18 @@ class InvestmentApp(tk.Tk):
             return
         curr, table, row_id = active
         column = self._active_cell[2] if self._active_cell and self._active_cell[0] == curr else "asset"
-        if column == "plot":
+        if column in {"plot", "remove"}:
             return
         value = table.set(row_id, column)
-        self._copy_to_clipboard(value, f"Skopiowano komórkę: {value}")
+        self._copy_to_clipboard(value, self._tr("status.copied_cell", value=value))
 
     def _copy_active_row(self, target_currency: str | None = None) -> None:
         active = self._active_table_and_row(target_currency)
         if not active:
             return
         _curr, table, row_id = active
-        values = [table.set(row_id, column) for column in self.columns if column != "plot"]
-        self._copy_to_clipboard("\t".join(values), "Skopiowano cały wiersz do schowka.")
+        values = [table.set(row_id, column) for column in self.columns if column not in {"plot", "remove"}]
+        self._copy_to_clipboard("\t".join(values), self._tr("status.copied_row"))
 
     def _copy_cell_shortcut(self, target_currency: str, _event: tk.Event):
         self._copy_active_cell(target_currency)
@@ -1592,11 +1782,14 @@ class InvestmentApp(tk.Tk):
     def _sort_column(self, target_currency: str, column: str) -> None:
         table = self.tables[target_currency]
         reverse = self._sort_reverse.get((target_currency, column), False)
+        no_data_label = self._tr("table.no_data")
 
         def key(item_id: str):
             value = table.set(item_id, column).strip()
-            if column in {"start_ref", "end_main", "end_secondary", "real_usd", "return"}:
-                return float(value.replace(",", "").replace("%", "").replace("+", "").replace("—", "nan"))
+            if column in {"start_val", "end_val", "real_val", "return"}:
+                if value in {"—", no_data_label, ""}:
+                    return float("-inf") if reverse else float("inf")
+                return float(value.replace(",", "").replace("%", "").replace("+", ""))
             return value.casefold()
 
         items = list(table.get_children(""))

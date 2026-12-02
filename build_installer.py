@@ -78,6 +78,11 @@ def main() -> None:
         shutil.copy2(source, packaged_data / filename)
     shutil.copy2(VERSION_FILE, packaged_data / "VERSION")
 
+    packaged_locales = PAYLOAD_DIR / "locales"
+    packaged_locales.mkdir(parents=True, exist_ok=True)
+    for locale_path in sorted((ROOT / "locales").glob("*.json")):
+        shutil.copy2(locale_path, packaged_locales / locale_path.name)
+
     compiler = find_inno_compiler()
     if compiler is None:
         print(f"Przygotowano pliki instalacyjne w {PAYLOAD_DIR}.")

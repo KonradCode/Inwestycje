@@ -92,7 +92,11 @@ class CalculationTests(unittest.TestCase):
             index=self.dates,
         )
         # CPI ends one month earlier than fx to verify asof fallback.
-        self.cpi = pd.Series([1.0, 1.05], index=self.dates[:2])
+        self.cpi_indices = {
+            "USD": pd.Series([1.0, 1.05], index=self.dates[:2]),
+            "PLN": pd.Series([1.0, 1.10], index=self.dates[:2]),
+            "EUR": pd.Series(dtype=float),
+        }
 
     def test_cash_pln_and_eur_summaries_across_target_currencies(self) -> None:
         asset_pln = {"id": "cash_pln", "name": "Gotówka PLN", "calculation": "cash_pln"}
@@ -110,18 +114,32 @@ class CalculationTests(unittest.TestCase):
             name="Gotówka PLN",
             series=series_pln,
             fx=self.fx,
-            cpi_index=self.cpi,
+            cpi_indices=self.cpi_indices,
             amount=1000.0,
             input_currency="PLN",
             target_currency="PLN",
         )
         self.assertIsNotNone(row_pln)
-        _name, _first, _last, start_ref, end_main, end_secondary, real_usd, return_pct = row_pln
-        self.assertAlmostEqual(start_ref, 1000.0)
-        self.assertAlmostEqual(end_main, 1000.0)
-        self.assertAlmostEqual(end_secondary, 250.0)
+        _name, _first, _last, start_val, end_val, real_val, return_pct = row_pln
+        self.assertAlmostEqual(start_val, 1000.0)
+        self.assertAlmostEqual(end_val, 1000.0)
+        self.assertAlmostEqual(real_val, 1000.0 / 1.10)
         self.assertAlmostEqual(return_pct, 0.0)
-        self.assertAlmostEqual(real_usd, 250.0 / 1.05)
+
+        row_usd = app_mod.summarize_asset(
+            name="Gotówka PLN",
+            series=series_pln,
+            fx=self.fx,
+            cpi_indices=self.cpi_indices,
+            amount=1000.0,
+            input_currency="PLN",
+            target_currency="USD",
+        )
+        self.assertIsNotNone(row_usd)
+        self.assertAlmostEqual(row_usd[3], 250.0)
+        self.assertAlmostEqual(row_usd[4], 250.0)
+        self.assertAlmostEqual(row_usd[5], 250.0 / 1.05)
+        self.assertAlmostEqual(row_usd[6], 0.0)
 
         eur_asset = {"id": "eur", "name": "EUR (waluta)", "calculation": "eur"}
         series_eur = app_mod.compute_asset_series(
@@ -138,7 +156,7 @@ class CalculationTests(unittest.TestCase):
             name="EUR (waluta)",
             series=series_eur,
             fx=self.fx,
-            cpi_index=self.cpi,
+            cpi_indices=self.cpi_indices,
             amount=500.0,
             input_currency="EUR",
             target_currency="EUR",
@@ -146,13 +164,22 @@ class CalculationTests(unittest.TestCase):
         self.assertIsNotNone(row_eur)
         self.assertAlmostEqual(row_eur[3], 500.0)
         self.assertAlmostEqual(row_eur[4], 500.0)
-        self.assertAlmostEqual(row_eur[5], 2200.0)
-        self.assertAlmostEqual(row_eur[7], 0.0)
+        self.assertTrue(pd.isna(row_eur[5]))
+        self.assertAlmostEqual(row_eur[6], 0.0)
 
         converted_pln = app_mod.convert_series_currency(series_eur, self.fx, "PLN")
         converted_eur = app_mod.convert_series_currency(series_eur, self.fx, "EUR")
         self.assertAlmostEqual(float(converted_pln.iloc[-1]), 2200.0)
         self.assertAlmostEqual(float(converted_eur.iloc[-1]), 500.0)
+
+    def test_locales_pl_and_en_have_matching_keys(self) -> None:
+        locales = app_mod.discover_locales()
+        self.assertIn("pl", locales)
+        self.assertIn("en", locales)
+        pl_keys = set(locales["pl"]["strings"])
+        en_keys = set(locales["en"]["strings"])
+        self.assertEqual(pl_keys, en_keys)
+        self.assertEqual(len(locales["en"]["months"]), 12)
 
     def test_eur_conversion_and_missing_fx_month_safety(self) -> None:
         # Remove middle FX month to ensure asof/align handles gaps cleanly.

@@ -88,6 +88,8 @@ def main() -> None:
             if not data_path.is_file():
                 raise FileNotFoundError(f"Brak pliku danych aplikacji: {data_path}")
             command.extend(["--add-data", f"{data_path};dane"])
+        for locale_path in sorted((ROOT / "locales").glob("*.json")):
+            command.extend(["--add-data", f"{locale_path};locales"])
         command.extend(["--add-data", f"{VERSION_FILE};dane"])
         command.append(str(ROOT / "apka_inwest_gui.py"))
         subprocess.run(command, cwd=ROOT, check=True)
