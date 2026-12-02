@@ -49,7 +49,14 @@ Skrypty zwiększają wersję w `VERSION` po udanym zbudowaniu odpowiedniego
 wydania. Wygenerowane katalogi `build/` i `dist/` nie są śledzone przez Git.
 
 
-## Wygląd Programu - karta Tabela
-<img width="1532" height="962" alt="image" src="https://github.com/user-attachments/assets/df3d349f-ff29-4be3-8260-48867cd6d51d" />
-## Wygląd Programu - karta Wykres
-<img width="1532" height="962" alt="image" src="https://github.com/user-attachments/assets/0d5918e9-a878-4125-aa2e-bdc489a5aec5" />
+## Wygląd Programu - zakładka Instrumenty (USD)
+![Instrumenty (USD)](docs/images/instrumenty_usd.png)
+
+## Wygląd Programu - zakładka Instrumenty (PLN)
+![Instrumenty (PLN)](docs/images/instrumenty_pln.png)
+
+## Wygląd Programu - zakładka Instrumenty (EUR)
+![Instrumenty (EUR)](docs/images/instrumenty_eur.png)
+
+## Wygląd Programu - zakładka Wykres
+![Wykres](docs/images/wykres.png)

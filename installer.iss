@@ -16,9 +16,13 @@ OutputBaseFilename=AnalizatorInwestycyjny-Setup-{#AppVersion}
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=commandline dialog
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+
+[Languages]
+Name: "polish"; MessagesFile: "compiler:Languages\Polish.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Utwórz skrót na pulpicie"; GroupDescription: "Dodatkowe skróty:"; Flags: unchecked
