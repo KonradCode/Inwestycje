@@ -1,10 +1,30 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+
+
+def build_env_with_python_dll_dirs() -> dict[str, str]:
+    """Ensure PyInstaller sees conda/Python runtime DLLs (e.g. OpenSSL in Library/bin)."""
+    env = os.environ.copy()
+    prefix = Path(sys.prefix).resolve()
+    exe_dir = Path(sys.executable).resolve().parent
+    candidate_dirs = [
+        exe_dir,
+        prefix / "Library" / "bin",
+        prefix / "Library" / "mingw-w64" / "bin",
+        prefix / "Library" / "usr" / "bin",
+        prefix / "DLLs",
+    ]
+    existing_path = env.get("PATH", "").split(os.pathsep) if env.get("PATH") else []
+    extra_dirs = [str(p) for p in candidate_dirs if p.is_dir()]
+    merged = list(dict.fromkeys([*extra_dirs, *existing_path]))
+    env["PATH"] = os.pathsep.join(merged)
+    return env
 
 ROOT = Path(__file__).resolve().parent
 VERSION_FILE = ROOT / "VERSION"
@@ -92,7 +112,7 @@ def main() -> None:
             command.extend(["--add-data", f"{locale_path};locales"])
         command.extend(["--add-data", f"{VERSION_FILE};dane"])
         command.append(str(ROOT / "apka_inwest_gui.py"))
-        subprocess.run(command, cwd=ROOT, check=True)
+        subprocess.run(command, cwd=ROOT, env=build_env_with_python_dll_dirs(), check=True)
 
     next_version = increment_version(version)
     VERSION_FILE.write_text(f"{next_version}\n", encoding="utf-8")

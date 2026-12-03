@@ -12,6 +12,7 @@ from build_apka_inwest import (
     ROOT,
     VERSION_FILE,
     VERSION_INFO_FILE,
+    build_env_with_python_dll_dirs,
     increment_version,
     make_version_info,
 )
@@ -67,7 +68,7 @@ def main() -> None:
         str(ROOT / "build" / "installer" / "spec"),
         str(ROOT / "apka_inwest_gui.py"),
     ]
-    subprocess.run(command, cwd=ROOT, check=True)
+    subprocess.run(command, cwd=ROOT, env=build_env_with_python_dll_dirs(), check=True)
 
     packaged_data = PAYLOAD_DIR / "dane"
     packaged_data.mkdir(parents=True, exist_ok=True)
