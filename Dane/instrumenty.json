@@ -14,6 +14,10 @@
       "git_blob_sha1": "b63d8ae4ae5996e985db98879b58a597a5f29e2a"
     },
     {
+      "name": "cpiyeu_m_m.csv",
+      "git_blob_sha1": "1ac2ba88ce2569c979fe101300150542ba7dafd5"
+    },
+    {
       "name": "11b_m.csv",
       "git_blob_sha1": "90e80996619cc0fbc4a7e1974edadca7fd057507"
     },
@@ -60,6 +64,10 @@
     {
       "name": "tsm_us_m.csv",
       "git_blob_sha1": "65c13fc36eda274fb23a2ea80a07a299cbda1d56"
+    },
+    {
+      "name": "sxrq_de_m.csv",
+      "git_blob_sha1": "c605ea2e4da85527b0d411ca4a270a8cc4f4ce0f"
     }
   ],
   "assets": [
@@ -102,6 +110,14 @@
       "calculation": "price",
       "file": "ief_us_m1.csv",
       "currency": "USD"
+    },
+    {
+      "id": "sxrq",
+      "name": "EUR Obligacje(SXRQ*)",
+      "type": "Obligacje",
+      "calculation": "price",
+      "file": "sxrq_de_m.csv",
+      "currency": "EUR"
     },
     {
       "id": "googl",
@@ -187,6 +203,7 @@
     "Microsoft",
     "PLN Obligacje(ETF B-TBSP*)",
     "USD Obligacje(IEF*)",
+    "EUR Obligacje(SXRQ*)",
     "Alphabet (GOOGL)",
     "Meta",
     "NVIDIA",

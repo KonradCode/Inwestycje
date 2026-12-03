@@ -83,6 +83,7 @@ KNOWN_INSTRUMENT_METADATA = {
     "pko_m.csv": ("pko", "PKO BP (PKO)", "Akcje GPW", "PLN"),
     "pzu_m.csv": ("pzu", "PZU", "Akcje GPW", "PLN"),
     "swig80tr_m.csv": ("swig80tr", "sWIG80TR", "Indeksy WIG", "PLN"),
+    "sxrq_de_m.csv": ("sxrq", "EUR Obligacje(SXRQ*)", "Obligacje", "EUR"),
     "tpe_m.csv": ("tpe", "Tauron (TPE)", "Akcje GPW", "PLN"),
     "wig_m.csv": ("wig", "WIG", "Indeksy WIG", "PLN"),
     "wig20_m.csv": ("wig20", "WIG20", "Indeksy WIG", "PLN"),
@@ -224,7 +225,7 @@ def validate_instrument_config(config: dict) -> None:
         asset_names.add(name)
         if calculation == "price":
             filename = asset.get("file", "")
-            if filename not in file_names or asset.get("currency") not in {"USD", "PLN"}:
+            if filename not in file_names or asset.get("currency") not in {"USD", "PLN", "EUR"}:
                 raise ValueError(f"Instrument {name} ma nieprawidłowy plik lub walutę.")
 
 
@@ -278,18 +279,27 @@ def infer_asset_from_filename(
         base_id, base_name, asset_type, currency = KNOWN_INSTRUMENT_METADATA[lower_name]
     else:
         stem = Path(filename).stem
-        cleaned = re.sub(r"(_us|_pl)?_m\d*$", "", stem, flags=re.IGNORECASE)
+        cleaned = re.sub(r"(_us|_pl|_de|_eu|_fr|_nl|_it|_es)?_m\d*$", "", stem, flags=re.IGNORECASE)
         cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", cleaned).strip("_") or stem
         base_id = cleaned.lower()
-        currency = "USD" if re.search(r"_us(_|\.|$)", lower_name) else "PLN"
+        if re.search(r"_us(_|\.|$)", lower_name):
+            currency = "USD"
+        elif re.search(r"_(de|eu|fr|nl|it|es)(_|\.|$)", lower_name):
+            currency = "EUR"
+        else:
+            currency = "PLN"
         if "wig" in base_id:
             asset_type = "Indeksy WIG"
         elif any(token in base_id for token in ("sp500", "ndq", "dax")):
             asset_type = "Indeksy"
         elif "etf" in base_id:
             asset_type = "ETF"
+        elif currency == "USD":
+            asset_type = "Akcje USA"
+        elif currency == "PLN":
+            asset_type = "Akcje GPW"
         else:
-            asset_type = "Akcje USA" if currency == "USD" else "Akcje GPW"
+            asset_type = "Akcje"
         base_name = cleaned.upper() if len(cleaned) <= 6 else cleaned.replace("_", " ").title()
 
     asset_id = base_id
@@ -615,6 +625,11 @@ def compute_asset_series(
     eur_rates = eur_rates.loc[valid]
     if close.empty:
         return pd.Series(dtype=float, name=name)
+    if asset.get("currency") == "EUR":
+        initial_eur = convert_amount(
+            amount, currency, "EUR", float(usd_rates.iloc[0]), float(eur_rates.iloc[0])
+        )
+        return (initial_eur * close / close.iloc[0] * eur_rates / usd_rates).rename(name)
     initial_pln = convert_amount(
         amount, currency, "PLN", float(usd_rates.iloc[0]), float(eur_rates.iloc[0])
     )

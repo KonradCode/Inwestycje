@@ -306,6 +306,63 @@ class AssetCategorizationTests(unittest.TestCase):
         types = {app_mod.asset_category(a) for a in config["assets"]}
         self.assertIn("Akcje GPW", types)
         self.assertIn("Akcje USA", types)
+        file_names = {f["name"] for f in config["files"]}
+        self.assertIn("cpiyeu_m_m.csv", file_names)
+        self.assertIn("sxrq_de_m.csv", file_names)
+
+    def test_eur_price_asset_calculation_and_de_inference(self) -> None:
+        dates = pd.to_datetime(["2025-01-31", "2025-02-28", "2025-03-31"])
+        fx = pd.DataFrame({"EUR": [4.0, 4.2, 4.4], "USD": [4.0, 3.5, 4.0]}, index=dates)
+        close = pd.Series([100.0, 110.0, 120.0], index=dates)
+        eur_bond = {
+            "id": "sxrq",
+            "name": "EUR Obligacje(SXRQ*)",
+            "type": "Obligacje",
+            "calculation": "price",
+            "file": "sxrq_de_m.csv",
+            "currency": "EUR",
+        }
+        # Start with 1000 EUR -> grows +20% to 1200 EUR -> at end EUR/USD = 4.4/4.0 = 1.1 -> 1320 USD
+        series_usd = app_mod.compute_asset_series(
+            name="EUR Obligacje(SXRQ*)",
+            asset=eur_bond,
+            close_series=close,
+            fx=fx,
+            start=dates[0],
+            end=dates[2],
+            amount=1000.0,
+            currency="EUR",
+        )
+        self.assertAlmostEqual(float(series_usd.iloc[0]), 1000.0)
+        self.assertAlmostEqual(float(series_usd.iloc[-1]), 1320.0)
+
+        cpi_indices = {
+            "USD": pd.Series([1.0, 1.0, 1.0], index=dates),
+            "PLN": pd.Series([1.0, 1.0, 1.0], index=dates),
+            "EUR": pd.Series([1.0, 1.02, 1.05], index=dates),
+        }
+        row_eur = app_mod.summarize_asset(
+            name="EUR Obligacje(SXRQ*)",
+            series=series_usd,
+            fx=fx,
+            cpi_indices=cpi_indices,
+            amount=1000.0,
+            input_currency="EUR",
+            target_currency="EUR",
+        )
+        self.assertIsNotNone(row_eur)
+        self.assertAlmostEqual(row_eur[3], 1000.0)
+        self.assertAlmostEqual(row_eur[4], 1200.0)
+        self.assertAlmostEqual(row_eur[5], 1200.0 / 1.05)
+        self.assertAlmostEqual(row_eur[6], 20.0)
+
+        inferred_known = app_mod.infer_asset_from_filename("sxrq_de_m.csv", set(), set())
+        self.assertEqual(inferred_known["currency"], "EUR")
+        self.assertEqual(inferred_known["type"], "Obligacje")
+
+        inferred_generic = app_mod.infer_asset_from_filename("dax_de_m.csv", set(), set())
+        self.assertEqual(inferred_generic["id"], "dax")
+        self.assertEqual(inferred_generic["currency"], "EUR")
 
 
 if __name__ == "__main__":
