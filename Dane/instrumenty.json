@@ -66,7 +66,7 @@
     {
       "id": "11b",
       "name": "11 bit studios",
-      "type": "Akcje",
+      "type": "Akcje GPW",
       "calculation": "price",
       "file": "11b_m.csv",
       "currency": "PLN"
@@ -74,7 +74,7 @@
     {
       "id": "oracle",
       "name": "Oracle",
-      "type": "Akcje",
+      "type": "Akcje USA",
       "calculation": "price",
       "file": "orcl_us_m.csv",
       "currency": "USD"
@@ -82,7 +82,7 @@
     {
       "id": "microsoft",
       "name": "Microsoft",
-      "type": "Akcje",
+      "type": "Akcje USA",
       "calculation": "price",
       "file": "msft_us_m.csv",
       "currency": "USD"
@@ -106,7 +106,7 @@
     {
       "id": "googl",
       "name": "Alphabet (GOOGL)",
-      "type": "Akcje",
+      "type": "Akcje USA",
       "calculation": "price",
       "file": "googl_us_m.csv",
       "currency": "USD"
@@ -114,7 +114,7 @@
     {
       "id": "meta",
       "name": "Meta",
-      "type": "Akcje",
+      "type": "Akcje USA",
       "calculation": "price",
       "file": "meta_us_m.csv",
       "currency": "USD"
@@ -122,7 +122,7 @@
     {
       "id": "nvda",
       "name": "NVIDIA",
-      "type": "Akcje",
+      "type": "Akcje USA",
       "calculation": "price",
       "file": "nvda_us_m.csv",
       "currency": "USD"
@@ -130,7 +130,7 @@
     {
       "id": "avgo",
       "name": "Broadcom",
-      "type": "Akcje",
+      "type": "Akcje USA",
       "calculation": "price",
       "file": "avgo_us_m.csv",
       "currency": "USD"
@@ -138,7 +138,7 @@
     {
       "id": "amzn",
       "name": "Amazon",
-      "type": "Akcje",
+      "type": "Akcje USA",
       "calculation": "price",
       "file": "amzn_us_m.csv",
       "currency": "USD"
@@ -146,7 +146,7 @@
     {
       "id": "aapl",
       "name": "Apple",
-      "type": "Akcje",
+      "type": "Akcje USA",
       "calculation": "price",
       "file": "aapl_us_m.csv",
       "currency": "USD"
@@ -154,7 +154,7 @@
     {
       "id": "tsm",
       "name": "TSMC",
-      "type": "Akcje",
+      "type": "Akcje USA",
       "calculation": "price",
       "file": "tsm_us_m.csv",
       "currency": "USD"
@@ -163,19 +163,22 @@
       "id": "eur",
       "name": "EUR (waluta)",
       "type": "Waluty",
-      "calculation": "eur"
+      "calculation": "eur",
+      "currency": "EUR"
     },
     {
       "id": "cash_usd",
       "name": "Gotówka USD",
       "type": "Gotówka",
-      "calculation": "cash_usd"
+      "calculation": "cash_usd",
+      "currency": "USD"
     },
     {
       "id": "cash_pln",
       "name": "Gotówka PLN",
       "type": "Gotówka",
-      "calculation": "cash_pln"
+      "calculation": "cash_pln",
+      "currency": "PLN"
     }
   ],
   "comparison_assets": [

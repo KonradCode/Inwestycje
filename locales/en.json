@@ -25,10 +25,13 @@
     "ING Bank Śląski (ING)": "ING Bank Slaski (ING)"
   },
   "asset_types": {
+    "Akcje GPW": "GPW Stocks",
+    "Akcje USA": "US Stocks",
     "Akcje": "Stocks",
     "Obligacje": "Bonds",
     "Waluty": "Currencies",
     "Gotówka": "Cash",
+    "Indeksy WIG": "WIG Indices",
     "Indeksy": "Indices",
     "ETF": "ETF",
     "Instrument": "Instrument"
@@ -49,6 +52,9 @@
     "controls.to": "To",
     "controls.amount": "Amount",
     "controls.update": "Update",
+    "controls.currency": "Currency:",
+    "controls.type": "Type:",
+    "controls.all": "All",
     "controls.asset": "Asset:",
     "controls.add": "Add to comparison",
     "tabs.instruments": "Instruments ({currency})",

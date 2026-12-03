@@ -66,27 +66,48 @@ CPI_FILES = {
     "EUR": "cpiyeu_m_m.csv",
 }
 KNOWN_INSTRUMENT_METADATA = {
-    "ale_m.csv": ("ale", "Allegro (ALE)", "Akcje", "PLN"),
-    "cdr_m.csv": ("cdr", "CD Projekt (CDR)", "Akcje", "PLN"),
-    "cln_m.csv": ("cln", "Celon Pharma (CLN)", "Akcje", "PLN"),
+    "ale_m.csv": ("ale", "Allegro (ALE)", "Akcje GPW", "PLN"),
+    "cdr_m.csv": ("cdr", "CD Projekt (CDR)", "Akcje GPW", "PLN"),
+    "cln_m.csv": ("cln", "Celon Pharma (CLN)", "Akcje GPW", "PLN"),
     "etfbcash_pl_m.csv": ("etfbcash", "PLN Cash (ETF B-Cash*)", "ETF", "PLN"),
-    "gpw_m.csv": ("gpw", "GPW", "Akcje", "PLN"),
-    "ing_m.csv": ("ing", "ING Bank Śląski (ING)", "Akcje", "PLN"),
-    "jsw_m.csv": ("jsw", "JSW", "Akcje", "PLN"),
-    "kgh_m.csv": ("kgh", "KGHM", "Akcje", "PLN"),
-    "lpp_m.csv": ("lpp", "LPP", "Akcje", "PLN"),
-    "mbk_m.csv": ("mbk", "mBank (MBK)", "Akcje", "PLN"),
-    "mwig40_m.csv": ("mwig40", "mWIG40", "Indeksy", "PLN"),
-    "pco_m.csv": ("pco", "Pepco (PCO)", "Akcje", "PLN"),
-    "peo_m.csv": ("peo", "Bank Pekao (PEO)", "Akcje", "PLN"),
-    "pkn_m.csv": ("pkn", "ORLEN (PKN)", "Akcje", "PLN"),
-    "pko_m.csv": ("pko", "PKO BP (PKO)", "Akcje", "PLN"),
-    "pzu_m.csv": ("pzu", "PZU", "Akcje", "PLN"),
-    "swig80tr_m.csv": ("swig80tr", "sWIG80TR", "Indeksy", "PLN"),
-    "tpe_m.csv": ("tpe", "Tauron (TPE)", "Akcje", "PLN"),
-    "wig_m.csv": ("wig", "WIG", "Indeksy", "PLN"),
-    "wig20_m.csv": ("wig20", "WIG20", "Indeksy", "PLN"),
+    "gpw_m.csv": ("gpw", "GPW", "Akcje GPW", "PLN"),
+    "ing_m.csv": ("ing", "ING Bank Śląski (ING)", "Akcje GPW", "PLN"),
+    "jsw_m.csv": ("jsw", "JSW", "Akcje GPW", "PLN"),
+    "kgh_m.csv": ("kgh", "KGHM", "Akcje GPW", "PLN"),
+    "lpp_m.csv": ("lpp", "LPP", "Akcje GPW", "PLN"),
+    "mbk_m.csv": ("mbk", "mBank (MBK)", "Akcje GPW", "PLN"),
+    "mwig40_m.csv": ("mwig40", "mWIG40", "Indeksy WIG", "PLN"),
+    "pco_m.csv": ("pco", "Pepco (PCO)", "Akcje GPW", "PLN"),
+    "peo_m.csv": ("peo", "Bank Pekao (PEO)", "Akcje GPW", "PLN"),
+    "pkn_m.csv": ("pkn", "ORLEN (PKN)", "Akcje GPW", "PLN"),
+    "pko_m.csv": ("pko", "PKO BP (PKO)", "Akcje GPW", "PLN"),
+    "pzu_m.csv": ("pzu", "PZU", "Akcje GPW", "PLN"),
+    "swig80tr_m.csv": ("swig80tr", "sWIG80TR", "Indeksy WIG", "PLN"),
+    "tpe_m.csv": ("tpe", "Tauron (TPE)", "Akcje GPW", "PLN"),
+    "wig_m.csv": ("wig", "WIG", "Indeksy WIG", "PLN"),
+    "wig20_m.csv": ("wig20", "WIG20", "Indeksy WIG", "PLN"),
 }
+
+
+def asset_currency(asset: dict) -> str:
+    if asset.get("currency"):
+        return str(asset["currency"])
+    calculation = asset.get("calculation")
+    if calculation == "eur":
+        return "EUR"
+    if calculation in {"cash_pln", "edo", "rod"}:
+        return "PLN"
+    return "USD"
+
+
+def asset_category(asset: dict) -> str:
+    raw_type = str(asset.get("type") or "Instrument").strip()
+    currency = asset_currency(asset)
+    if raw_type == "Akcje":
+        return "Akcje USA" if currency == "USD" else "Akcje GPW"
+    if raw_type == "Indeksy" and currency == "PLN":
+        return "Indeksy WIG"
+    return raw_type
 VERSION_CANDIDATES = (RESOURCE_DIR / "VERSION", BUNDLE_DIR / "VERSION", APP_DIR / "VERSION")
 VERSION_FILE = next((path for path in VERSION_CANDIDATES if path.is_file()), VERSION_CANDIDATES[0])
 APP_VERSION = VERSION_FILE.read_text(encoding="utf-8").strip() if VERSION_FILE.exists() else "0.1"
@@ -261,12 +282,14 @@ def infer_asset_from_filename(
         cleaned = re.sub(r"[^a-zA-Z0-9_-]+", "_", cleaned).strip("_") or stem
         base_id = cleaned.lower()
         currency = "USD" if re.search(r"_us(_|\.|$)", lower_name) else "PLN"
-        if any(token in base_id for token in ("wig", "sp500", "ndq", "dax")):
+        if "wig" in base_id:
+            asset_type = "Indeksy WIG"
+        elif any(token in base_id for token in ("sp500", "ndq", "dax")):
             asset_type = "Indeksy"
         elif "etf" in base_id:
             asset_type = "ETF"
         else:
-            asset_type = "Akcje"
+            asset_type = "Akcje USA" if currency == "USD" else "Akcje GPW"
         base_name = cleaned.upper() if len(cleaned) <= 6 else cleaned.replace("_", " ").title()
 
     asset_id = base_id
@@ -679,6 +702,10 @@ class InvestmentApp(tk.Tk):
             if name in self.assets_by_name
         ]
         self._available_display_to_canonical: dict[str, str] = {}
+        self._filter_currency: str | None = None
+        self._filter_type: str | None = None
+        self._currency_display_to_code: dict[str, str | None] = {}
+        self._type_display_to_canonical: dict[str, str | None] = {}
         self._row_asset_map: dict[tuple[str, str], str] = {}
         self._sort_reverse: dict[tuple[str, str], bool] = {}
         self._active_cell: tuple[str, str, str] | None = None
@@ -724,6 +751,8 @@ class InvestmentApp(tk.Tk):
         self.end_group.configure(text=self._tr("controls.to"))
         self.amount_group.configure(text=self._tr("controls.amount"))
         self.update_button.configure(text=self._tr("controls.update"))
+        self.filter_currency_label.configure(text=self._tr("controls.currency"))
+        self.filter_type_label.configure(text=self._tr("controls.type"))
         self.asset_label.configure(text=self._tr("controls.asset"))
         self.add_button.configure(text=self._tr("controls.add"))
         self.chart_currency_label.configure(text=self._tr("chart.currency"))
@@ -1129,19 +1158,48 @@ class InvestmentApp(tk.Tk):
         self.update_button = ttk.Button(controls, text=self._tr("controls.update"), command=self._update_analysis)
         self.update_button.grid(row=0, column=3)
 
-        self.asset_label = ttk.Label(controls, text=self._tr("controls.asset"))
-        self.asset_label.grid(row=1, column=0, sticky="w", padx=(0, 4), pady=(8, 0))
-        self.asset_choice_var = tk.StringVar(value="")
-        self.asset_choice = ttk.Combobox(
-            controls,
-            textvariable=self.asset_choice_var,
+        add_frame = ttk.Frame(controls, style="Controls.TFrame")
+        add_frame.grid(row=1, column=0, columnspan=11, sticky="ew", pady=(8, 0))
+
+        self.filter_currency_label = ttk.Label(add_frame, text=self._tr("controls.currency"))
+        self.filter_currency_label.pack(side="left", padx=(0, 4))
+        self.filter_currency_var = tk.StringVar(value="")
+        self.filter_currency_choice = ttk.Combobox(
+            add_frame,
+            textvariable=self.filter_currency_var,
             values=(),
-            width=30,
+            width=11,
             state="readonly",
         )
-        self.asset_choice.grid(row=1, column=1, columnspan=2, sticky="w", pady=(8, 0))
-        self.add_button = ttk.Button(controls, text=self._tr("controls.add"), command=self._add_asset)
-        self.add_button.grid(row=1, column=3, padx=(10, 4), pady=(8, 0))
+        self.filter_currency_choice.pack(side="left", padx=(0, 10))
+        self.filter_currency_choice.bind("<<ComboboxSelected>>", self._on_filter_currency_changed)
+
+        self.filter_type_label = ttk.Label(add_frame, text=self._tr("controls.type"))
+        self.filter_type_label.pack(side="left", padx=(0, 4))
+        self.filter_type_var = tk.StringVar(value="")
+        self.filter_type_choice = ttk.Combobox(
+            add_frame,
+            textvariable=self.filter_type_var,
+            values=(),
+            width=16,
+            state="readonly",
+        )
+        self.filter_type_choice.pack(side="left", padx=(0, 10))
+        self.filter_type_choice.bind("<<ComboboxSelected>>", self._on_filter_type_changed)
+
+        self.asset_label = ttk.Label(add_frame, text=self._tr("controls.asset"))
+        self.asset_label.pack(side="left", padx=(0, 4))
+        self.asset_choice_var = tk.StringVar(value="")
+        self.asset_choice = ttk.Combobox(
+            add_frame,
+            textvariable=self.asset_choice_var,
+            values=(),
+            width=28,
+            state="readonly",
+        )
+        self.asset_choice.pack(side="left", padx=(0, 10))
+        self.add_button = ttk.Button(add_frame, text=self._tr("controls.add"), command=self._add_asset)
+        self.add_button.pack(side="left")
         controls.columnconfigure(10, weight=1)
 
         self.pages = ttk.Notebook(self)
@@ -1311,16 +1369,105 @@ class InvestmentApp(tk.Tk):
             currency=currency,
         )
 
+    def _unadded_assets(self) -> list[dict]:
+        return [
+            self.assets_by_name[name]
+            for name in self.asset_options
+            if name not in self.comparison_assets and name in self.assets_by_name
+        ]
+
+    def _on_filter_currency_changed(self, _event=None) -> None:
+        self._filter_currency = self._currency_display_to_code.get(self.filter_currency_var.get())
+        self._refresh_type_filter()
+
+    def _on_filter_type_changed(self, _event=None) -> None:
+        self._filter_type = self._type_display_to_canonical.get(self.filter_type_var.get())
+        self._refresh_asset_choice()
+
     def _refresh_available_assets(self) -> None:
-        available = [name for name in self.asset_options if name not in self.comparison_assets]
+        unadded = self._unadded_assets()
+        if not unadded:
+            self._filter_currency = None
+            self._filter_type = None
+            self._currency_display_to_code = {}
+            self._type_display_to_canonical = {}
+            self._available_display_to_canonical = {}
+            self.filter_currency_choice.configure(values=(), state="disabled")
+            self.filter_currency_var.set("")
+            self.filter_type_choice.configure(values=(), state="disabled")
+            self.filter_type_var.set("")
+            self.asset_choice.configure(values=(), state="disabled")
+            self.asset_choice_var.set("")
+            self.add_button.configure(state="disabled")
+            return
+
+        preferred_curr = ["PLN", "USD", "EUR"]
+        present_curr = {asset_currency(asset) for asset in unadded}
+        currencies = [c for c in preferred_curr if c in present_curr] + sorted(
+            c for c in present_curr if c not in preferred_curr
+        )
+        if self._filter_currency not in present_curr:
+            self._filter_currency = None
+
+        all_label = self._tr("controls.all")
+        self._currency_display_to_code = {all_label: None, **{c: c for c in currencies}}
+        currency_values = [all_label] + currencies
+        self.filter_currency_choice.configure(values=currency_values, state="readonly")
+        self.filter_currency_var.set(self._filter_currency if self._filter_currency else all_label)
+        self._refresh_type_filter()
+
+    def _refresh_type_filter(self) -> None:
+        unadded = self._unadded_assets()
+        if self._filter_currency is not None:
+            unadded = [asset for asset in unadded if asset_currency(asset) == self._filter_currency]
+
+        preferred_types = [
+            "Indeksy WIG",
+            "Akcje GPW",
+            "Akcje USA",
+            "Obligacje",
+            "ETF",
+            "Waluty",
+            "Gotówka",
+            "Inne",
+        ]
+        present_types = {asset_category(asset) for asset in unadded}
+        categories = [t for t in preferred_types if t in present_types] + sorted(
+            t for t in present_types if t not in preferred_types
+        )
+        if self._filter_type not in present_types:
+            self._filter_type = None
+
+        all_label = self._tr("controls.all")
+        self._type_display_to_canonical = {all_label: None}
+        type_values = [all_label]
+        for category in categories:
+            label = self._tr_type(category)
+            self._type_display_to_canonical[label] = category
+            type_values.append(label)
+
+        self.filter_type_choice.configure(values=type_values, state="readonly")
+        selected_type_label = self._tr_type(self._filter_type) if self._filter_type else all_label
+        self.filter_type_var.set(selected_type_label)
+        self._refresh_asset_choice()
+
+    def _refresh_asset_choice(self) -> None:
+        unadded = self._unadded_assets()
+        if self._filter_currency is not None:
+            unadded = [asset for asset in unadded if asset_currency(asset) == self._filter_currency]
+        if self._filter_type is not None:
+            unadded = [asset for asset in unadded if asset_category(asset) == self._filter_type]
+
+        available = [asset["name"] for asset in unadded]
         display_values = [self._tr_asset(name) for name in available]
         self._available_display_to_canonical = dict(zip(display_values, available))
-        self.asset_choice.configure(values=display_values)
         if display_values:
+            self.asset_choice.configure(values=display_values, state="readonly")
             if self.asset_choice_var.get() not in self._available_display_to_canonical:
                 self.asset_choice_var.set(display_values[0])
             self.add_button.configure(state="normal")
         else:
+            self.asset_choice.configure(values=(), state="disabled")
             self.asset_choice_var.set("")
             self.add_button.configure(state="disabled")
 

@@ -270,5 +270,43 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual([f["name"] for f in files], ["ale_m.csv", "wig20_m.csv"])
 
 
+class AssetCategorizationTests(unittest.TestCase):
+    def test_asset_currency_and_category_normalization(self) -> None:
+        self.assertEqual(app_mod.asset_currency({"id": "eur", "calculation": "eur"}), "EUR")
+        self.assertEqual(app_mod.asset_currency({"id": "cash_usd", "calculation": "cash_usd"}), "USD")
+        self.assertEqual(app_mod.asset_currency({"id": "cash_pln", "calculation": "cash_pln"}), "PLN")
+        self.assertEqual(app_mod.asset_currency({"id": "edo", "calculation": "edo"}), "PLN")
+        self.assertEqual(app_mod.asset_currency({"id": "11b", "calculation": "price", "currency": "PLN"}), "PLN")
+        self.assertEqual(app_mod.asset_currency({"id": "nvda", "calculation": "price", "currency": "USD"}), "USD")
+
+        self.assertEqual(
+            app_mod.asset_category({"id": "wig20", "type": "Indeksy", "calculation": "price", "currency": "PLN"}),
+            "Indeksy WIG",
+        )
+        self.assertEqual(
+            app_mod.asset_category({"id": "11b", "type": "Akcje", "calculation": "price", "currency": "PLN"}),
+            "Akcje GPW",
+        )
+        self.assertEqual(
+            app_mod.asset_category({"id": "nvda", "type": "Akcje", "calculation": "price", "currency": "USD"}),
+            "Akcje USA",
+        )
+        self.assertEqual(
+            app_mod.asset_category({"id": "edo", "type": "Obligacje", "calculation": "edo"}),
+            "Obligacje",
+        )
+
+    def test_project_manifest_valid_and_no_cpi_assets(self) -> None:
+        manifest_path = Path(__file__).resolve().parent / "Dane" / "instrumenty.json"
+        config = json.loads(manifest_path.read_text(encoding="utf-8"))
+        app_mod.validate_instrument_config(config)
+        calcs = {a.get("calculation") for a in config["assets"]}
+        self.assertNotIn("cpi_pl", calcs)
+        self.assertNotIn("cpi_us", calcs)
+        types = {app_mod.asset_category(a) for a in config["assets"]}
+        self.assertIn("Akcje GPW", types)
+        self.assertIn("Akcje USA", types)
+
+
 if __name__ == "__main__":
     unittest.main()
