@@ -70,6 +70,7 @@ KNOWN_INSTRUMENT_METADATA = {
     "cdr_m.csv": ("cdr", "CD Projekt (CDR)", "Akcje GPW", "PLN"),
     "cln_m.csv": ("cln", "Celon Pharma (CLN)", "Akcje GPW", "PLN"),
     "etfbcash_pl_m.csv": ("etfbcash", "PLN Cash (ETF B-Cash*)", "ETF", "PLN"),
+    "exw1_de_m.csv": ("exw1", "EURO STOXX 50 (EXW1*)", "ETF", "EUR"),
     "gpw_m.csv": ("gpw", "GPW", "Akcje GPW", "PLN"),
     "ing_m.csv": ("ing", "ING Bank Śląski (ING)", "Akcje GPW", "PLN"),
     "jsw_m.csv": ("jsw", "JSW", "Akcje GPW", "PLN"),

@@ -68,6 +68,10 @@
     {
       "name": "sxrq_de_m.csv",
       "git_blob_sha1": "c605ea2e4da85527b0d411ca4a270a8cc4f4ce0f"
+    },
+    {
+      "name": "exw1_de_m.csv",
+      "git_blob_sha1": "e1058faf6d2c85b80d231376af8869f957d48316"
     }
   ],
   "assets": [
@@ -117,6 +121,14 @@
       "type": "Obligacje",
       "calculation": "price",
       "file": "sxrq_de_m.csv",
+      "currency": "EUR"
+    },
+    {
+      "id": "exw1",
+      "name": "EURO STOXX 50 (EXW1*)",
+      "type": "ETF",
+      "calculation": "price",
+      "file": "exw1_de_m.csv",
       "currency": "EUR"
     },
     {
@@ -204,6 +216,7 @@
     "PLN Obligacje(ETF B-TBSP*)",
     "USD Obligacje(IEF*)",
     "EUR Obligacje(SXRQ*)",
+    "EURO STOXX 50 (EXW1*)",
     "Alphabet (GOOGL)",
     "Meta",
     "NVIDIA",
